@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import { formatTagInput, parseTagInput } from "@/lib/tags";
 import { useSession } from "next-auth/react";
 import type { Task, Sprint, Epic, Comment } from "@/lib/data";
 
@@ -87,6 +88,7 @@ export default function TaskDetailModal({
       assignee: fd.get("assignee") || null,
       due:      dueValue           || null,
       estimate: fd.get("estimate") ? Number(fd.get("estimate")) : null,
+      tags:     parseTagInput((fd.get("tags") as string | null) ?? ""),
     };
 
     const res = await fetch(`/api/tasks/${taskId}`, {
@@ -168,6 +170,9 @@ export default function TaskDetailModal({
               {epicLabel      && <span><span className="text-dim">Epic</span> {epicLabel}</span>}
               {sprintLabel    && <span><span className="text-dim">Sprint</span> {sprintLabel}</span>}
               {task.createdBy && <span><span className="text-dim">Created by</span> {task.createdBy}</span>}
+              {task.tags.length > 0 && (
+                <span><span className="text-dim">Tags</span> {task.tags.map(t => `#${t}`).join(" ")}</span>
+              )}
             </div>
             {task.body && (
               <div className="field-input font-mono text-xs leading-relaxed whitespace-pre-wrap min-h-[60px]">
@@ -310,6 +315,13 @@ export default function TaskDetailModal({
                   <div className="field-input text-muted">{task.createdBy}</div>
                 </div>
               )}
+            </div>
+            <div className="field">
+              <label className="field-label">Tags</label>
+              <input
+                type="text" name="tags" defaultValue={formatTagInput(task.tags)}
+                className="field-input" placeholder="e.g. ui, bug"
+              />
             </div>
             <div className="field">
               <label className="field-label">Description</label>

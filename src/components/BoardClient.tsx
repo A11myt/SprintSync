@@ -4,6 +4,7 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import type { Task, Sprint, Epic, BoardSettings } from "@/lib/data";
 import { setCookie } from "@/lib/cookies";
 import { usePersistentFilter } from "@/hooks/usePersistentFilter";
+import { collectTags, matchesTag, normalizeTag } from "@/lib/tags";
 import TaskDetailModal from "@/components/TaskDetailModal";
 
 interface Props {
@@ -243,6 +244,7 @@ export default function BoardClient({ initialTasks, sprints, epics, users, initi
 
   const [filterEpic,     setFilterEpic]     = usePersistentFilter("board_filterEpic");
   const [filterPriority, setFilterPriority] = usePersistentFilter("board_filterPriority");
+  const [filterTag,      setFilterTag]      = usePersistentFilter("board_filterTag");
   const [filterSearch,   setFilterSearch]   = useState("");
 
   // Stores the dragged task's id and previous status so a failed PATCH can be rolled back
@@ -261,9 +263,12 @@ export default function BoardClient({ initialTasks, sprints, epics, users, initi
       ? tasks.filter(t => t.sprint === selectedSprint)
       : tasks.filter(t => t.status !== "backlog" && (!t.sprint || !closedSprintIds.has(t.sprint)));
 
+  const allTags = collectTags(boardTasks);
+
   const filteredTasks = boardTasks.filter(t => {
     if (filterEpic     && t.epic     !== filterEpic)     return false;
     if (filterPriority && t.priority !== filterPriority) return false;
+    if (!matchesTag(t, filterTag))                     return false;
     if (filterSearch   && !t.title.toLowerCase().includes(filterSearch.toLowerCase())) return false;
     return true;
   });
@@ -312,7 +317,7 @@ export default function BoardClient({ initialTasks, sprints, epics, users, initi
     setTasks(prev => [task, ...prev]);
   }, []);
 
-  const hasFilter = filterEpic || filterPriority || filterSearch;
+  const hasFilter = filterEpic || filterPriority || filterTag || filterSearch;
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
@@ -369,6 +374,20 @@ export default function BoardClient({ initialTasks, sprints, epics, users, initi
           <option value="medium">Medium</option>
           <option value="low">Low</option>
         </select>
+        {(allTags.length > 0 || filterTag) && (
+          <select
+            value={filterTag}
+            onChange={e => setFilterTag(e.target.value)}
+            className="field-input py-1 text-2xs w-28"
+            aria-label="Filter by tag"
+          >
+            <option value="">All Tags</option>
+            {allTags.map(tag => <option key={tag} value={tag}>#{tag}</option>)}
+            {filterTag && !allTags.some(t => normalizeTag(t) === normalizeTag(filterTag)) && (
+              <option value={filterTag}>#{filterTag}</option>
+            )}
+          </select>
+        )}
         <input
           type="text"
           value={filterSearch}
@@ -379,7 +398,7 @@ export default function BoardClient({ initialTasks, sprints, epics, users, initi
         {hasFilter && (
           <button
             className="btn-ghost py-1 text-2xs"
-            onClick={() => { setFilterEpic(""); setFilterPriority(""); setFilterSearch(""); }}
+            onClick={() => { setFilterEpic(""); setFilterPriority(""); setFilterTag(""); setFilterSearch(""); }}
           >
             ✕ Reset
           </button>

@@ -3,6 +3,7 @@
 import { useState, useCallback, useEffect } from "react";
 import type { Task, Sprint, Epic } from "@/lib/data";
 import { usePersistentFilter } from "@/hooks/usePersistentFilter";
+import { collectTags, matchesTag, normalizeTag } from "@/lib/tags";
 import TaskDetailModal from "@/components/TaskDetailModal";
 
 interface Props {
@@ -138,13 +139,17 @@ export default function BacklogClient({ initialTasks, sprints, epics, users }: P
 
   const [filterEpic,     setFilterEpic]     = usePersistentFilter("backlog_filterEpic");
   const [filterPriority, setFilterPriority] = usePersistentFilter("backlog_filterPriority");
+  const [filterTag,      setFilterTag]      = usePersistentFilter("backlog_filterTag");
 
   const epicMap = Object.fromEntries(epics.map(e => [e.id, e]));
+
+  const allTags = collectTags(tasks.filter(t => t.status === "backlog"));
 
   const filteredTasks = tasks.filter(t => {
     if (t.status !== "backlog")                    return false;
     if (filterEpic     && t.epic     !== filterEpic)     return false;
     if (filterPriority && t.priority !== filterPriority) return false;
+    if (!matchesTag(t, filterTag))                     return false;
     return true;
   });
 
@@ -163,7 +168,7 @@ export default function BacklogClient({ initialTasks, sprints, epics, users }: P
     return () => window.removeEventListener("vaultboard:new-task", h);
   }, []);
 
-  const hasFilter = filterEpic || filterPriority;
+  const hasFilter = filterEpic || filterPriority || filterTag;
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
@@ -203,10 +208,24 @@ export default function BacklogClient({ initialTasks, sprints, epics, users }: P
           <option value="medium">Medium</option>
           <option value="low">Low</option>
         </select>
+        {(allTags.length > 0 || filterTag) && (
+          <select
+            value={filterTag}
+            onChange={e => setFilterTag(e.target.value)}
+            className="field-input py-1 text-2xs w-28"
+            aria-label="Filter by tag"
+          >
+            <option value="">All Tags</option>
+            {allTags.map(tag => <option key={tag} value={tag}>#{tag}</option>)}
+            {filterTag && !allTags.some(t => normalizeTag(t) === normalizeTag(filterTag)) && (
+              <option value={filterTag}>#{filterTag}</option>
+            )}
+          </select>
+        )}
         {hasFilter && (
           <button
             className="btn-ghost py-1 text-2xs"
-            onClick={() => { setFilterEpic(""); setFilterPriority(""); }}
+            onClick={() => { setFilterEpic(""); setFilterPriority(""); setFilterTag(""); }}
           >
             ✕ Reset
           </button>
