@@ -59,11 +59,11 @@ export default function InviteForm({ token }: { token: string }) {
       </div>
       <div className="field">
         <label className="field-label">Password</label>
-        <input type="password" name="password" className="field-input" required />
+        <input type="password" minLength={6} name="password" className="field-input" required />
       </div>
       <div className="field">
         <label className="field-label">Confirm Password</label>
-        <input type="password" name="confirm" className="field-input" required />
+        <input type="password" minLength={6} name="confirm" className="field-input" required />
       </div>
       <button
         type="submit"

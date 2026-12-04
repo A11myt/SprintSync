@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { auth } from "@/auth";
 import { errorResponse } from "@/lib/api";
 import { hashPassword, requireAdmin } from "@/lib/auth-helpers";
+import { validatePassword, validateUsername } from "@/lib/credentials";
 
 export async function GET() {
   try {
@@ -31,12 +32,12 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const username = body.username?.trim();
-    const password = body.password;
-
-    if (!username || !password) {
-      return NextResponse.json({ error: "username and password required" }, { status: 400 });
-    }
+    const u = validateUsername(body?.username);
+    if (!u.ok) return NextResponse.json({ error: u.error }, { status: 400 });
+    const p = validatePassword(body?.password);
+    if (!p.ok) return NextResponse.json({ error: p.error }, { status: 400 });
+    const username = u.value;
+    const password = p.value;
 
     const existing = await db.user.findUnique({ where: { username } });
     if (existing) {
