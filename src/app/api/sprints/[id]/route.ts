@@ -1,8 +1,10 @@
 /**
- * PATCH /api/sprints/[id]  → Update sprint (activate / close)
+ * PATCH /api/sprints/[id]  → Update sprint (activate / close; closing stores a SprintReport)
  */
 import { NextRequest, NextResponse } from "next/server";
-import { getSprints, updateSprint, getTasks, updateTask, deleteTask } from "@/lib/data";
+import {
+  getSprint, getSprints, updateSprint, getTasks, updateTask, deleteTask, saveSprintReport,
+} from "@/lib/data";
 import { auth } from "@/auth";
 import { errorResponse, invalid } from "@/lib/api";
 import { parseSprintPatch } from "@/lib/validation";
@@ -28,6 +30,20 @@ export async function PATCH(
           .filter(s => s.status === "active" && s.id !== id)
           .map(s => updateSprint(s.id, { status: "planned" }))
       );
+    }
+
+    // When closing: snapshot the sprint first (afterwards its tasks are gone).
+    // A failed report must not block closing the sprint.
+    if (patch.status === "closed") {
+      const current = await getSprint(id);
+      if (!current) return NextResponse.json({ error: "Not found" }, { status: 404 });
+      if (current.status !== "closed") {
+        try {
+          await saveSprintReport({ ...current, ...patch }, session.user?.name ?? null);
+        } catch (err) {
+          console.error("saveSprintReport failed", err);
+        }
+      }
     }
 
     // When closing: move open tasks back to backlog, archive done tasks.

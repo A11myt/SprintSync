@@ -9,6 +9,7 @@ import { epicIdBase, nextSprintId, uniqueEpicId } from "./ids";
 import { assignmentNotification } from "./notifications";
 import { creationEvent, diffTask, snapshotFromRow, type TaskEventView } from "./activity";
 import { computeBurndown, sprintDays, type Burndown } from "./burndown";
+import { buildSprintReport, parseSprintReport, type SprintReport } from "./sprint-report";
 
 // ─── Types ────────────────────────────────────────────────────
 
@@ -427,6 +428,59 @@ export async function updateSprint(
     include: { tasks: { where: { archived: false }, select: { id: true } } },
   });
   return toSprint(row);
+}
+
+export async function getSprint(id: string): Promise<Sprint | null> {
+  const row = await db.sprint.findUnique({
+    where:   { id },
+    include: { tasks: { where: { archived: false }, select: { id: true } } },
+  });
+  return row ? toSprint(row) : null;
+}
+
+// ─── Sprint reports ───────────────────────────────────────────
+
+/**
+ * Builds and stores the closing snapshot of a sprint. Must run *before* open
+ * tasks are moved to the backlog and done tasks are archived.
+ */
+export async function saveSprintReport(
+  sprint: Pick<Sprint, "id" | "title" | "goal" | "startDate" | "endDate">,
+  closedBy: string | null,
+  now: Date = new Date(),
+): Promise<SprintReport> {
+  const [rows, burndown] = await Promise.all([
+    db.task.findMany({
+      where:  { sprintId: sprint.id, archived: false },
+      select: { id: true, title: true, status: true, estimate: true, assignee: true },
+    }),
+    getSprintBurndown(sprint, now),
+  ]);
+  const report = buildSprintReport({ sprint, tasks: rows, burndown, closedAt: now.toISOString(), closedBy });
+  // Prisma's Json input type does not accept interfaces directly; the report is plain JSON data.
+  const data = JSON.parse(JSON.stringify(report));
+  await db.sprintReport.upsert({
+    where:  { sprintId: sprint.id },
+    create: { sprintId: sprint.id, data },
+    update: { data },
+  });
+  return report;
+}
+
+export async function getSprintReport(sprintId: string): Promise<SprintReport | null> {
+  const row = await db.sprintReport.findUnique({ where: { sprintId } });
+  return row ? parseSprintReport(row.data) : null;
+}
+
+/** All valid stored reports, keyed by sprint id. */
+export async function getSprintReports(): Promise<Record<string, SprintReport>> {
+  const rows = await db.sprintReport.findMany();
+  const out: Record<string, SprintReport> = {};
+  for (const row of rows) {
+    const report = parseSprintReport(row.data);
+    if (report) out[row.sprintId] = report;
+  }
+  return out;
 }
 
 // ─── Epics ────────────────────────────────────────────────────

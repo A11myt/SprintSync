@@ -28,7 +28,7 @@ Tasks sogar archiviert. Das Vorhaben baut darauf eine kleine Auswertung:
 - [x] **M3 – Burndown-Berechnung + Chart:** reine Funktion `src/lib/burndown.ts` (Ereignisse rückwärts abspielen →
       verbleibende Story Points pro Tag + Ideallinie; Fallback für Sprints ohne Verlauf), SVG-Chart ohne neue
       Abhängigkeit im Dashboard.
-- [ ] **M4 – Sprint-Bericht beim Abschluss:** Snapshot (zugesagt, erledigt, nachträglich hinzugefügt/entfernt,
+- [x] **M4 – Sprint-Bericht beim Abschluss:** Snapshot (zugesagt, erledigt, nachträglich hinzugefügt/entfernt,
       ins Backlog zurück) wird beim Schließen gespeichert (`SprintReport`), Anzeige auf der Sprints-Seite.
 - [ ] **M5 – Velocity & Planungshilfe:** Velocity-Übersicht über geschlossene Sprints, beim Planen eines Sprints
       „geplant X SP vs. Ø Y SP der letzten 3 Sprints“.
@@ -75,8 +75,15 @@ Tasks sogar archiviert. Das Vorhaben baut darauf eine kleine Auswertung:
   `BurndownChart` (SVG ohne Abhängigkeit, Legende, Tooltip je Tag, `sr-only`-Tabelle) in der Dashboard-Karte
   „Active Sprint“. Angeschaut: Komponente statisch mit Beispieldaten + gebautem CSS gerendert und per Playwright
   fotografiert (abgeschnittenes letztes Datum korrigiert). Das echte Dashboard ist ohne DB nicht geprüft.
-- **Nächster Lauf:** M4 (Sprint-Bericht). Idee: beim Schließen in `PATCH /api/sprints/[id]` *vor* dem
-  Verschieben/Archivieren `getSprintBurndown` + Kennzahlen berechnen und als JSON in neuer Tabelle `SprintReport`
-  speichern (reine Funktion `buildSprintReport` in eigenem Modul). Dann M5 nutzt diese Berichte für Velocity.
 - **Stolperstein:** Vitest-Config schließt `.tsx`-Tests aus; zum Rendern einer Komponente reicht ein temporärer
   `.ts`-Test mit `globalThis.React = React` (Next nutzt `jsx: preserve`).
+- **M4 erledigt:** Tabelle `SprintReport` (JSONB-Snapshot, Migration `20261204233000_add_sprint_reports`),
+  reine Logik `src/lib/sprint-report.ts` (`buildSprintReport`, tolerantes `parseSprintReport`, 5 Tests).
+  `PATCH /api/sprints/[id]` speichert den Bericht beim Schließen *vor* dem Verschieben/Archivieren (Fehler beim
+  Bericht blockieren das Schließen nicht, werden geloggt). `GET /api/sprints/[id]/report`. Sprints-Seite: geschlossene
+  Sprints zeigen Kennzahlen aus dem Bericht (vorher 0/0) und einen Button „Report“ (Kennzahlen, Burndown,
+  erledigte/übertragene Tasks). Panel statisch gerendert und per Screenshot angeschaut.
+- **Bekannte Lücke:** Wird ein Sprint über den Obsidian-Sync auf `closed` gesetzt, entsteht kein Bericht.
+  Sprints, die vor diesem Stand geschlossen wurden, haben ebenfalls keinen (Anzeige wie bisher).
+- **Nächster Lauf:** M5 (Velocity aus den gespeicherten Berichten: kleine Balken je Sprint + Ø der letzten 3; im
+  „New Sprint“-/Planungsbereich „geplant X pts vs. Ø Y“). Danach M6 (README/ROADMAP, Aufräumen).

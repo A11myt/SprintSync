@@ -109,3 +109,10 @@ model TaskEvent {
   @@index([taskId, createdAt])
   @@index([createdAt])
 }
+
+/// Snapshot taken when a sprint is closed (see src/lib/sprint-report.ts).
+model SprintReport {
+  sprintId  String   @id
+  data      Json
+  createdAt DateTime @default(now())
+}

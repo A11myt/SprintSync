@@ -3,6 +3,8 @@
 import { useState, useCallback, useEffect } from "react";
 import { useSession } from "next-auth/react";
 import type { Sprint, Task, Epic, BoardSettings } from "@/lib/data";
+import type { SprintReport, SprintReportTask } from "@/lib/sprint-report";
+import BurndownChart from "./BurndownChart";
 
 interface Props {
   initialSprints: Sprint[];
@@ -10,6 +12,50 @@ interface Props {
   epics:          Epic[];
   users:          string[];
   boardSettings?: BoardSettings;
+  reports?:       Record<string, SprintReport>;
+}
+
+// ─── Sprint Report (closed sprints) ────────────────────────────
+
+function ReportTaskList({ label, tasks }: { label: string; tasks: SprintReportTask[] }) {
+  if (!tasks.length) return null;
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="text-2xs text-muted uppercase tracking-[1px]">{label} · {tasks.length}</span>
+      <ul className="flex flex-col gap-0.5 pl-3 m-0 list-none">
+        {tasks.map(t => (
+          <li key={t.id} className="flex items-center gap-2 text-2xs">
+            <span className="text-ink flex-1 truncate">{t.title}</span>
+            {t.assignee && <span className="text-muted shrink-0">@{t.assignee}</span>}
+            <span className="text-muted shrink-0 w-10 text-right">
+              {t.estimate === null ? "–" : `${t.estimate} ${t.estimate === 1 ? "pt" : "pts"}`}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+export function SprintReportPanel({ report }: { report: SprintReport }) {
+  const rate = report.completionRate === null ? "–" : `${Math.round(report.completionRate * 100)}%`;
+  const scope = report.scopeChange === 0 ? "±0" : report.scopeChange > 0 ? `+${report.scopeChange}` : `${report.scopeChange}`;
+  return (
+    <div className="mt-3 pt-3 border-t border-secondary flex flex-col gap-3">
+      <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted">
+        <span><span className="text-dim">Committed</span> {report.committedPoints} pts</span>
+        <span><span className="text-dim">Completed</span> {report.completedPoints} pts ({rate})</span>
+        <span><span className="text-dim">Scope change</span> {scope} pts</span>
+        <span><span className="text-dim">Carried over</span> {report.carriedOverPoints} pts</span>
+        <span className="text-dim">
+          closed {new Date(report.closedAt).toLocaleDateString()}{report.closedBy && ` by @${report.closedBy}`}
+        </span>
+      </div>
+      {report.burndown && report.burndown.days.length > 0 && <BurndownChart burndown={report.burndown} />}
+      <ReportTaskList label="Completed"    tasks={report.completed} />
+      <ReportTaskList label="Carried over" tasks={report.carriedOver} />
+    </div>
+  );
 }
 
 function daysLeft(endDate: string) {
@@ -441,7 +487,7 @@ function downloadMarkdown(filename: string, content: string) {
   URL.revokeObjectURL(url);
 }
 
-export default function SprintsClient({ initialSprints, tasks: initialTasks, epics, users, boardSettings }: Props) {
+export default function SprintsClient({ initialSprints, tasks: initialTasks, epics, users, boardSettings, reports: initialReports }: Props) {
   const showComments    = boardSettings?.showComments    ?? true;
   const showStoryPoints = boardSettings?.showStoryPoints ?? true;
   const [sprints, setSprints]       = useState<Sprint[]>(initialSprints);
@@ -449,6 +495,8 @@ export default function SprintsClient({ initialSprints, tasks: initialTasks, epi
   const [showNew, setShowNew]       = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [detailId, setDetailId]     = useState<string | null>(null);
+  const [reports, setReports]       = useState<Record<string, SprintReport>>(initialReports ?? {});
+  const [reportId, setReportId]     = useState<string | null>(null);
 
   const handleTaskSaved = useCallback((updated: Task) => {
     setTasks(prev => prev.map(t => t.id === updated.id ? updated : t));
@@ -491,6 +539,13 @@ export default function SprintsClient({ initialSprints, tasks: initialTasks, epi
         }
         return next;
       });
+      if (action === "close") {
+        const r = await fetch(`/api/sprints/${sprintId}/report`);
+        if (r.ok) {
+          const report: SprintReport = await r.json();
+          setReports(prev => ({ ...prev, [sprintId]: report }));
+        }
+      }
     }
   }, []);
 
@@ -520,7 +575,16 @@ export default function SprintsClient({ initialSprints, tasks: initialTasks, epi
         )}
 
         {sprints.map(sprint => {
-          const stats    = sprintStats(sprint.id);
+          const report   = sprint.status === "closed" ? reports[sprint.id] : undefined;
+          // Closed sprints lose their tasks (moved/archived); show the stored snapshot instead.
+          const stats    = report
+            ? {
+                total:      report.completedTasks + report.carriedOverTasks,
+                done:       report.completedTasks,
+                points:     report.completedPoints + report.carriedOverPoints,
+                donePoints: report.completedPoints,
+              }
+            : sprintStats(sprint.id);
           const pct      = stats.total > 0 ? Math.round((stats.done / stats.total) * 100) : 0;
           const days     = sprint.endDate ? daysLeft(sprint.endDate) : null;
           const isActive = sprint.status === "active";
@@ -532,7 +596,7 @@ export default function SprintsClient({ initialSprints, tasks: initialTasks, epi
                 "bg-surface border border-secondary border-l-2 rounded-sm p-4",
                 "transition-colors duration-150",
                 isActive ? "border-l-primary" : "border-l-outline",
-                sprint.status === "closed" ? "opacity-40" : "",
+                sprint.status === "closed" && reportId !== sprint.id ? "opacity-40" : "",
               ].join(" ")}
             >
               {/* Top row */}
@@ -607,7 +671,15 @@ export default function SprintsClient({ initialSprints, tasks: initialTasks, epi
                   </button>
                 )}
                 <a href="/board" className="btn-ghost">Board →</a>
-                {stats.total > 0 && (
+                {report && (
+                  <button
+                    className="btn-ghost"
+                    onClick={() => setReportId(reportId === sprint.id ? null : sprint.id)}
+                  >
+                    {reportId === sprint.id ? "Hide Report" : "Report"}
+                  </button>
+                )}
+                {!report && stats.total > 0 && (
                   <button
                     className="btn-ghost"
                     onClick={() => setExpandedId(expandedId === sprint.id ? null : sprint.id)}
@@ -628,6 +700,8 @@ export default function SprintsClient({ initialSprints, tasks: initialTasks, epi
                   ↓ MD
                 </button>
               </div>
+
+              {reportId === sprint.id && report && <SprintReportPanel report={report} />}
 
               {/* Expandable task list */}
               {expandedId === sprint.id && (() => {
