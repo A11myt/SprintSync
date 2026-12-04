@@ -23,7 +23,7 @@ Tasks sogar archiviert. Das Vorhaben baut darauf eine kleine Auswertung:
 - [x] **M1 – Aktivitätsprotokoll (Datenbasis):** Modell `TaskEvent` + Migration, reine Diff-Logik
       `src/lib/activity.ts` mit Tests, Protokollierung bei Anlegen/Ändern/Archivieren über UI-API, Sprint-Abschluss
       und Obsidian-Sync (Akteur `obsidian-sync`).
-- [ ] **M2 – Verlauf im Task-Dialog:** `GET /api/tasks/[id]/activity`, Anzeige im `TaskDetailModal` als Zeitleiste
+- [x] **M2 – Verlauf im Task-Dialog:** `GET /api/tasks/[id]/activity`, Anzeige im `TaskDetailModal` als Zeitleiste
       zusammen mit Kommentaren (reine Formatierung in `activity.ts`, getestet).
 - [ ] **M3 – Burndown-Berechnung + Chart:** reine Funktion `src/lib/burndown.ts` (Ereignisse rückwärts abspielen →
       verbleibende Story Points pro Tag + Ideallinie; Fallback für Sprints ohne Verlauf), SVG-Chart ohne neue
@@ -64,3 +64,8 @@ Tasks sogar archiviert. Das Vorhaben baut darauf eine kleine Auswertung:
   `createTask`/`updateTask`/`deleteTask` schreiben Task und Ereignisse in einer Transaktion; Akteur kommt aus der
   Session. Sync protokolliert nur echte Unterschiede als `obsidian-sync`. Sprint-Abschluss läuft jetzt
   sequenziell statt `Promise.all` (jede Änderung ist eine eigene Transaktion → Pool nicht fluten).
+- **M2 erledigt:** `GET /api/tasks/[id]/activity` (neueste 500 Ereignisse, älteste zuerst), `describeEvent`/
+  `groupActivity` in `activity.ts` (eine Speicherung = ein Eintrag, Fenster 60 s, neueste oben), aufklappbarer
+  Abschnitt „History“ im `TaskDetailModal` (lädt erst beim Aufklappen). Nicht gerendert/angeschaut: ohne DB lässt
+  sich die Seite nicht starten. Der eigene Bearbeiten-Dialog in `SprintsClient` zeigt keinen Verlauf (bewusst klein
+  gehalten).

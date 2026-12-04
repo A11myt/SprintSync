@@ -7,7 +7,7 @@ import type { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { epicIdBase, nextSprintId, uniqueEpicId } from "./ids";
 import { assignmentNotification } from "./notifications";
-import { creationEvent, diffTask, snapshotFromRow } from "./activity";
+import { creationEvent, diffTask, snapshotFromRow, type TaskEventView } from "./activity";
 
 // ─── Types ────────────────────────────────────────────────────
 
@@ -228,6 +228,26 @@ export async function logChanges(
     ? diffTask(taskId, snapshotFromRow(before), snapshotFromRow(after), actor)
     : [creationEvent(taskId, actor)];
   if (events.length) await tx.taskEvent.createMany({ data: events });
+}
+
+// ─── Activity ─────────────────────────────────────────────────
+
+/** Activity log of one task: the latest `limit` events, oldest first. */
+export async function getTaskEvents(taskId: string, limit = 500): Promise<TaskEventView[]> {
+  const rows = await db.taskEvent.findMany({
+    where:   { taskId },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take:    limit,
+  });
+  return rows.reverse().map(r => ({
+    id:        r.id,
+    taskId:    r.taskId,
+    actor:     r.actor,
+    field:     r.field,
+    fromValue: r.fromValue,
+    toValue:   r.toValue,
+    created:   r.createdAt.toISOString(),
+  }));
 }
 
 // ─── Comments ─────────────────────────────────────────────────

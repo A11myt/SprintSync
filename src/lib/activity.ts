@@ -125,3 +125,96 @@ export function diffTask(
 export function creationEvent(taskId: string, actor: string | null | undefined): EventDraft {
   return { taskId, actor: actor ?? null, field: "created", fromValue: null, toValue: null };
 }
+
+// ─── Display ──────────────────────────────────────────────────
+
+/** A TaskEvent as returned by the API. */
+export interface TaskEventView {
+  id:        string;
+  taskId:    string;
+  actor:     string | null;
+  field:     string;
+  fromValue: string | null;
+  toValue:   string | null;
+  created:   string; // ISO timestamp
+}
+
+/** Optional id → title lookups so sprint/epic changes read nicely. */
+export interface ActivityNames {
+  sprints?: Record<string, string>;
+  epics?:   Record<string, string>;
+}
+
+function fmtTags(v: string | null): string {
+  if (!v) return "";
+  try {
+    const tags = JSON.parse(v);
+    return Array.isArray(tags) ? tags.map(t => `#${t}`).join(" ") : v;
+  } catch {
+    return v;
+  }
+}
+
+/** One human-readable line for an event, without the actor (e.g. "moved from todo to done"). */
+export function describeEvent(ev: Pick<TaskEventView, "field" | "fromValue" | "toValue">, names: ActivityNames = {}): string {
+  const { fromValue: from, toValue: to } = ev;
+  const name = (map: Record<string, string> | undefined, id: string) => map?.[id] ?? id;
+
+  switch (ev.field) {
+    case "created":  return "created the task";
+    case "body":     return "updated the description";
+    case "archived": return to === "true" ? "archived the task" : "restored the task";
+    case "status":   return `moved from ${from ?? "—"} to ${to ?? "—"}`;
+    case "title":    return `renamed to “${to ?? ""}”`;
+    case "assignee":
+      if (!to) return `unassigned @${from ?? "?"}`;
+      return from ? `reassigned from @${from} to @${to}` : `assigned to @${to}`;
+    case "sprint":
+      if (!to) return `removed from sprint ${name(names.sprints, from ?? "?")}`;
+      return from
+        ? `moved from sprint ${name(names.sprints, from)} to ${name(names.sprints, to)}`
+        : `added to sprint ${name(names.sprints, to)}`;
+    case "epic":
+      return to ? `set epic to ${name(names.epics, to)}` : `removed epic ${name(names.epics, from ?? "?")}`;
+    case "estimate":
+      if (!to) return "removed the estimate";
+      return from ? `changed estimate from ${from} to ${to} pts` : `estimated ${to} pts`;
+    case "due":
+      return to ? `set due date to ${to}` : "removed the due date";
+    case "tags":
+      return to ? `set tags to ${fmtTags(to)}` : "removed all tags";
+    case "priority": return `changed priority from ${from ?? "—"} to ${to ?? "—"}`;
+    default:         return `changed ${ev.field}`;
+  }
+}
+
+/** Consecutive events by the same actor within this window form one entry. */
+export const GROUP_WINDOW_MS = 60_000;
+
+export interface ActivityEntry {
+  key:     string;
+  actor:   string | null;
+  created: string;   // time of the first event in the group
+  lines:   string[];
+}
+
+/**
+ * Groups events (any order) into timeline entries, newest first. One save in
+ * the UI produces several field events at once; they become one entry.
+ */
+export function groupActivity(events: TaskEventView[], names: ActivityNames = {}): ActivityEntry[] {
+  const sorted = [...events].sort((a, b) => a.created.localeCompare(b.created) || a.id.localeCompare(b.id));
+  const entries: (ActivityEntry & { last: number })[] = [];
+  for (const ev of sorted) {
+    const t    = Date.parse(ev.created);
+    const prev = entries[entries.length - 1];
+    const line = describeEvent(ev, names);
+    if (prev && prev.actor === ev.actor && t - prev.last <= GROUP_WINDOW_MS) {
+      prev.lines.push(line);
+      prev.last = t;
+    } else {
+      entries.push({ key: ev.id, actor: ev.actor, created: ev.created, lines: [line], last: t });
+    }
+  }
+  return entries.reverse().map(({ last: _last, ...e }) => e);
+}

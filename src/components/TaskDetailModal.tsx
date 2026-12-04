@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { formatTagInput, parseTagInput } from "@/lib/tags";
+import { groupActivity, type TaskEventView } from "@/lib/activity";
 import { useSession } from "next-auth/react";
 import type { Task, Sprint, Epic, Comment } from "@/lib/data";
 
@@ -40,6 +41,9 @@ export default function TaskDetailModal({
   const [commenting, setCommenting]   = useState(false);
   const commentInputRef = useRef<HTMLTextAreaElement>(null);
 
+  const [events, setEvents]           = useState<TaskEventView[] | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
+
   useEffect(() => {
     fetch(`/api/tasks/${taskId}`)
       .then(r => r.json())
@@ -51,6 +55,20 @@ export default function TaskDetailModal({
       .then(setComments)
       .catch(() => {});
   }, [taskId]);
+
+  // History is loaded lazily the first time it is opened.
+  useEffect(() => {
+    if (!showHistory || events) return;
+    fetch(`/api/tasks/${taskId}/activity`)
+      .then(r => (r.ok ? r.json() : []))
+      .then(setEvents)
+      .catch(() => setEvents([]));
+  }, [showHistory, events, taskId]);
+
+  const activity = useMemo(() => groupActivity(events ?? [], {
+    sprints: Object.fromEntries(sprints.map(s => [s.id, s.title])),
+    epics:   Object.fromEntries(epics.map(e => [e.id, e.title])),
+  }), [events, sprints, epics]);
 
   const handleAddComment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -220,6 +238,44 @@ export default function TaskDetailModal({
                 </div>
               </form>
             </div>}
+
+            {/* History (activity log) */}
+            <div className="flex flex-col gap-2 pt-1 border-t border-secondary">
+              <button
+                type="button"
+                onClick={() => setShowHistory(v => !v)}
+                className="label text-dim text-left bg-transparent border-0 p-0 cursor-pointer hover:text-ink"
+                aria-expanded={showHistory}
+              >
+                {showHistory ? "▾" : "▸"} History
+                {events && events.length > 0 && ` · ${activity.length}`}
+              </button>
+              {showHistory && events === null && (
+                <span className="text-[10px] text-dim">Loading…</span>
+              )}
+              {showHistory && events !== null && activity.length === 0 && (
+                <span className="text-[10px] text-dim">No recorded changes yet.</span>
+              )}
+              {showHistory && activity.length > 0 && (
+                <ol className="flex flex-col gap-1.5 max-h-48 overflow-y-auto list-none m-0 p-0">
+                  {activity.map(entry => (
+                    <li key={entry.key} className="flex flex-col gap-0.5">
+                      <div className="flex items-baseline gap-2">
+                        <span className="text-2xs font-medium text-ink">
+                          {entry.actor ? `@${entry.actor}` : "someone"}
+                        </span>
+                        <span className="text-[10px] text-dim">
+                          {new Date(entry.created).toLocaleString()}
+                        </span>
+                      </div>
+                      {entry.lines.map((line, i) => (
+                        <span key={i} className="text-xs text-muted leading-relaxed">{line}</span>
+                      ))}
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </div>
 
             <div className="modal-footer">
               {canDelete && (
