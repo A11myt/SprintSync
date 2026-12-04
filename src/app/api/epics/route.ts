@@ -5,6 +5,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getEpics, createEpic } from "@/lib/data";
 import { auth } from "@/auth";
+import { errorResponse, invalid } from "@/lib/api";
+import { parseEpicCreate } from "@/lib/validation";
 
 export async function GET() {
   try {
@@ -13,8 +15,8 @@ export async function GET() {
 
     const epics = await getEpics();
     return NextResponse.json(epics);
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err) {
+    return errorResponse(err);
   }
 }
 
@@ -23,18 +25,12 @@ export async function POST(req: NextRequest) {
     const session = await auth();
     if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-    const body = await req.json();
-    if (!body.title?.trim()) {
-      return NextResponse.json({ error: "title required" }, { status: 400 });
-    }
-    const epic = await createEpic({
-      title:       body.title.trim(),
-      description: body.description ?? "",
-      color:       body.color       ?? "#5a8fd4",
-      status:      body.status      ?? "active",
-    });
+    const parsed = parseEpicCreate(await req.json());
+    if (!parsed.ok) return invalid(parsed.errors);
+
+    const epic = await createEpic(parsed.value);
     return NextResponse.json(epic, { status: 201 });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err) {
+    return errorResponse(err);
   }
 }
