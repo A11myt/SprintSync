@@ -160,9 +160,23 @@ export async function createTask(
   return toTask(row);
 }
 
+/** Optional task fields that can be cleared by sending `null`. */
+type ClearableTaskField = "epic" | "sprint" | "assignee" | "estimate" | "due";
+
+/**
+ * Patch shape for updateTask. `undefined` (or a missing key) leaves a field
+ * unchanged; `null` clears a clearable field. Note that JSON.stringify drops
+ * `undefined`, so clients must send `null` to unset a field.
+ */
+export type TaskPatch = Partial<
+  Omit<Task, "id" | "created" | ClearableTaskField> & {
+    [K in ClearableTaskField]: Task[K] | null;
+  }
+>;
+
 export async function updateTask(
   id: string,
-  patch: Partial<Omit<Task, "id" | "created">>
+  patch: TaskPatch
 ): Promise<Task> {
   const row = await db.task.update({
     where: { id },

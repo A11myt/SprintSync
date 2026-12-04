@@ -30,7 +30,7 @@ export async function PATCH(
       await Promise.all([
         ...sprintTasks
           .filter(t => t.status !== "done")
-          .map(t => updateTask(t.id, { status: "backlog", sprint: undefined })),
+          .map(t => updateTask(t.id, { status: "backlog", sprint: null })),
         ...sprintTasks
           .filter(t => t.status === "done")
           .map(t => deleteTask(t.id)),
