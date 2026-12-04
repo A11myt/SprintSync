@@ -8,6 +8,7 @@ import { db } from "./db";
 import { epicIdBase, nextSprintId, uniqueEpicId } from "./ids";
 import { assignmentNotification } from "./notifications";
 import { creationEvent, diffTask, snapshotFromRow, type TaskEventView } from "./activity";
+import { computeBurndown, sprintDays, type Burndown } from "./burndown";
 
 // ─── Types ────────────────────────────────────────────────────
 
@@ -248,6 +249,53 @@ export async function getTaskEvents(taskId: string, limit = 500): Promise<TaskEv
     toValue:   r.toValue,
     created:   r.createdAt.toISOString(),
   }));
+}
+
+/**
+ * Burndown for a sprint, reconstructed from the activity log. Includes tasks
+ * that were moved out of the sprint or archived later. Null without valid dates.
+ */
+export async function getSprintBurndown(
+  sprint: Pick<Sprint, "id" | "startDate" | "endDate">,
+  now: Date = new Date(),
+): Promise<Burndown | null> {
+  const days = sprintDays(sprint.startDate, sprint.endDate);
+  if (!days.length) return null;
+  const since = new Date(`${days[0]}T00:00:00Z`);
+
+  const [current, moved, first] = await Promise.all([
+    db.task.findMany({ where: { sprintId: sprint.id }, select: { id: true } }),
+    db.taskEvent.findMany({
+      where:  { field: "sprint", createdAt: { gte: since }, OR: [{ fromValue: sprint.id }, { toValue: sprint.id }] },
+      select: { taskId: true },
+    }),
+    db.taskEvent.findFirst({ orderBy: { createdAt: "asc" }, select: { createdAt: true } }),
+  ]);
+  const ids = [...new Set([...current.map(t => t.id), ...moved.map(e => e.taskId)])];
+
+  const [tasks, events] = await Promise.all([
+    db.task.findMany({
+      where:  { id: { in: ids } },
+      select: { id: true, sprintId: true, status: true, estimate: true, archived: true, createdAt: true },
+    }),
+    db.taskEvent.findMany({
+      where:  { taskId: { in: ids }, createdAt: { gte: since } },
+      select: { taskId: true, field: true, fromValue: true, toValue: true, createdAt: true },
+    }),
+  ]);
+
+  return computeBurndown({
+    sprintId:  sprint.id,
+    startDate: sprint.startDate,
+    endDate:   sprint.endDate,
+    now:       now.toISOString(),
+    logStart:  first?.createdAt.toISOString() ?? null,
+    tasks: tasks.map(t => ({
+      id: t.id, sprint: t.sprintId, status: t.status, estimate: t.estimate,
+      archived: t.archived, created: t.createdAt.toISOString(),
+    })),
+    events: events.map(e => ({ ...e, created: e.createdAt.toISOString() })),
+  });
 }
 
 // ─── Comments ─────────────────────────────────────────────────

@@ -3,12 +3,15 @@
 import { useState, useCallback, useEffect } from "react";
 import Link from "next/link";
 import type { Task, Epic, Sprint } from "@/lib/data";
+import type { Burndown } from "@/lib/burndown";
+import BurndownChart from "./BurndownChart";
 
 interface Props {
   initialTasks: Task[];
   epics:        Epic[];
   sprints:      Sprint[];
   activeSprint: Sprint | null;
+  burndown?:    Burndown | null;
   users:        string[];
 }
 
@@ -160,6 +163,7 @@ export default function DashboardClient({
   epics,
   sprints,
   activeSprint,
+  burndown,
   users,
 }: Props) {
   const [tasks, setTasks]   = useState<Task[]>(initialTasks);
@@ -246,6 +250,11 @@ export default function DashboardClient({
                 {activeSprint.startDate && activeSprint.endDate && (
                   <div className="text-2xs text-dim mb-3">
                     {activeSprint.startDate} → {activeSprint.endDate}
+                  </div>
+                )}
+                {burndown && (
+                  <div className="mb-3">
+                    <BurndownChart burndown={burndown} />
                   </div>
                 )}
                 <Link href="/board" className="text-2xs text-primary hover:opacity-70">

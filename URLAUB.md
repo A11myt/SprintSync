@@ -25,7 +25,7 @@ Tasks sogar archiviert. Das Vorhaben baut darauf eine kleine Auswertung:
       und Obsidian-Sync (Akteur `obsidian-sync`).
 - [x] **M2 – Verlauf im Task-Dialog:** `GET /api/tasks/[id]/activity`, Anzeige im `TaskDetailModal` als Zeitleiste
       zusammen mit Kommentaren (reine Formatierung in `activity.ts`, getestet).
-- [ ] **M3 – Burndown-Berechnung + Chart:** reine Funktion `src/lib/burndown.ts` (Ereignisse rückwärts abspielen →
+- [x] **M3 – Burndown-Berechnung + Chart:** reine Funktion `src/lib/burndown.ts` (Ereignisse rückwärts abspielen →
       verbleibende Story Points pro Tag + Ideallinie; Fallback für Sprints ohne Verlauf), SVG-Chart ohne neue
       Abhängigkeit im Dashboard.
 - [ ] **M4 – Sprint-Bericht beim Abschluss:** Snapshot (zugesagt, erledigt, nachträglich hinzugefügt/entfernt,
@@ -69,3 +69,14 @@ Tasks sogar archiviert. Das Vorhaben baut darauf eine kleine Auswertung:
   Abschnitt „History“ im `TaskDetailModal` (lädt erst beim Aufklappen). Nicht gerendert/angeschaut: ohne DB lässt
   sich die Seite nicht starten. Der eigene Bearbeiten-Dialog in `SprintsClient` zeigt keinen Verlauf (bewusst klein
   gehalten).
+- **M3 erledigt:** `src/lib/burndown.ts` (rückwärts abspielen pro Tagesende in UTC, Scope-Änderungen,
+  archivierte/verschobene Tasks, Ideallinie ab Stand Ende Tag 1, Flag `approximate`, wenn der Log jünger ist als
+  der Sprint) mit 7 Tests. `getSprintBurndown` in `data.ts` holt auch Tasks, die den Sprint verlassen haben.
+  `BurndownChart` (SVG ohne Abhängigkeit, Legende, Tooltip je Tag, `sr-only`-Tabelle) in der Dashboard-Karte
+  „Active Sprint“. Angeschaut: Komponente statisch mit Beispieldaten + gebautem CSS gerendert und per Playwright
+  fotografiert (abgeschnittenes letztes Datum korrigiert). Das echte Dashboard ist ohne DB nicht geprüft.
+- **Nächster Lauf:** M4 (Sprint-Bericht). Idee: beim Schließen in `PATCH /api/sprints/[id]` *vor* dem
+  Verschieben/Archivieren `getSprintBurndown` + Kennzahlen berechnen und als JSON in neuer Tabelle `SprintReport`
+  speichern (reine Funktion `buildSprintReport` in eigenem Modul). Dann M5 nutzt diese Berichte für Velocity.
+- **Stolperstein:** Vitest-Config schließt `.tsx`-Tests aus; zum Rendern einer Komponente reicht ein temporärer
+  `.ts`-Test mit `globalThis.React = React` (Next nutzt `jsx: preserve`).
