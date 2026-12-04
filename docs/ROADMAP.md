@@ -8,8 +8,8 @@ Stand: 2026-12-04. Priorität: **P1** = bald, **P2** = mittelfristig, **P3** = I
 |------|-------|-------|
 | P1 | Test-DB + Integrationstests der API-Routen (Postgres in Docker oder `pg-mem`) | Routen sind bislang nur per Typecheck/Build geprüft; Validierung ist unit-getestet, die Verdrahtung in den Routen nicht |
 | P1 | CI (GitHub Actions): typecheck, test, build | Schutz vor Regressionen bei PRs |
-| P2 | Rollen-/Rechteänderung wirkt erst nach erneutem Login (JWT enthält Rolle) – Rolle bei `auth()` aus der DB nachladen oder Session-Version | Degradierter Admin behält bis Token-Ablauf Admin-Rechte |
 | P3 | Login-Limit persistent/geteilt (DB oder Redis), falls mehrere Instanzen laufen | Aktuell In-Memory pro Prozess |
+| P3 | Middleware (Edge) prüft nur die Signatur des JWT; Seiten/APIs prüfen die DB. Falls nötig: kurzer In-Memory-Cache für den User-Lookup, wenn die zusätzliche Query pro `auth()` messbar wird | Ein indizierter Lookup pro Request ist für kleine Teams unkritisch |
 | P3 | Playwright-E2E für Login → Task anlegen → Sprint abschließen | Deckt die Kernflows ab |
 
 ## Features
@@ -18,14 +18,16 @@ Stand: 2026-12-04. Priorität: **P1** = bald, **P2** = mittelfristig, **P3** = I
 |------|-------|
 | P2 | Eigener Notification-Typ (`kind`: comment/assignment) statt Wiederverwendung der Kommentar-Felder – braucht Migration |
 | P2 | Sprint-Burndown im Dashboard (Story Points über Zeit) |
+| P2 | Tags schon beim Anlegen eines Tasks setzen (aktuell nur im Bearbeiten-Dialog) und als Chips auf Board-Karten anzeigen |
 | P2 | Archiv-Ansicht: archivierte/erledigte Tasks wiederherstellen |
-| P2 | Filter nach Tags im Board/Backlog |
 | P3 | @Mentions in Kommentaren |
 | P3 | Löschen von Sprints (Tasks zurück ins Backlog) |
 | P3 | Obsidian-Plugin im selben Repo/Monorepo dokumentieren und versionieren |
 
 ## Erledigt
 
+- 2026-12-04: Rolle/Rechte werden bei jeder Session-Prüfung aus der DB nachgeladen; gelöschte User sind sofort abgemeldet
+- 2026-12-04: Tag-Filter in Board/Backlog, Tags im Task-Dialog bearbeitbar (`src/lib/tags.ts`)
 - 2026-12-04: Letzter Admin kann nicht degradiert/gelöscht werden (409)
 - 2026-12-04: Login-Rate-Limit (10 Fehlversuche pro Username / 15 min, In-Memory)
 - 2026-12-04: Einheitliche Username-/Passwortregeln (6–256 Zeichen) für Setup, Einladung, Admin (`src/lib/credentials.ts`)
