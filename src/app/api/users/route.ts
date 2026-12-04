@@ -1,13 +1,17 @@
 /**
  * GET  /api/users → List users (without hash/salt)
- * POST /api/users → Create user (invite flow only — direct creation is unused)
+ * POST /api/users → Create member user (admin only; the UI uses invites instead)
  */
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { hashPassword } from "@/lib/auth-helpers";
+import { auth } from "@/auth";
+import { hashPassword, requireAdmin } from "@/lib/auth-helpers";
 
 export async function GET() {
   try {
+    const session = await auth();
+    if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
     const users = await db.user.findMany({
       orderBy: { createdAt: "asc" },
       select:  { id: true, username: true, role: true, createdAt: true },
@@ -19,6 +23,11 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  // Previously any logged-in member could create accounts here, bypassing
+  // the invite flow. First-user creation is handled by /api/setup.
+  const guard = await requireAdmin();
+  if ("response" in guard) return guard.response;
+
   try {
     const body = await req.json();
     const username = body.username?.trim();
@@ -34,11 +43,8 @@ export async function POST(req: NextRequest) {
     }
 
     const { salt, hash } = hashPassword(password);
-    const count = await db.user.count();
-    const role  = count === 0 ? "admin" : "member";
-
     const user = await db.user.create({
-      data: { username, passwordHash: hash, passwordSalt: salt, role },
+      data: { username, passwordHash: hash, passwordSalt: salt, role: "member" },
     });
 
     return NextResponse.json(

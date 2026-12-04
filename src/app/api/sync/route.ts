@@ -11,11 +11,12 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { safeEqual } from "@/lib/safe-equal";
 
 function authorized(req: NextRequest): boolean {
   const key = process.env.SYNC_API_KEY;
   if (!key) return false;
-  return req.headers.get("x-api-key") === key;
+  return safeEqual(req.headers.get("x-api-key") ?? "", key);
 }
 
 export async function POST(req: NextRequest) {
