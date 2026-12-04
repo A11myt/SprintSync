@@ -9,3 +9,6 @@ Punkte, die eine Entscheidung oder einen Account brauchen – von Claude nicht s
       `UPDATE "Task" t SET "sprintId" = NULL FROM "Sprint" s WHERE t."sprintId" = s.id AND s.status = 'closed' AND t.status <> 'done' AND t.archived = false;`
       (Vorher lesen/backupen – Claude hat das nicht ausgeführt.)
 - [ ] **Marketing-Entwurf** in `docs/marketing/positioning.md` ansehen: Soll SprintSync überhaupt öffentlich angeboten werden (Open Source / Hosting)? Lizenz und ggf. Preise sind deine Entscheidung.
+- [ ] **Obsidian-Plugin gegen die strengere Sync-Validierung prüfen:** `/api/sync` lehnt jetzt ungültige Werte mit 400 ab (statt sie zu speichern), z. B. `due` außerhalb von `YYYY-MM-DD`, unbekannte Status/Prioritäten, Kommazahlen als `estimate` oder Tasks mit unbekannter Epic-/Sprint-ID. Bitte einmal mit deinem echten Vault syncen; falls dein Vault andere Datumsformate nutzt, sag Bescheid, dann wird die Validierung gelockert oder das Plugin angepasst.
+- [ ] **Bestehende Daten mit ungültigen Werten:** Alte Tasks mit z. B. freiem Status-Text werden weiter angezeigt, aber beim nächsten Speichern im UI auf gültige Werte gezwungen. Prüfen: `SELECT status, priority, count(*) FROM "Task" GROUP BY 1,2;`
+
