@@ -8,9 +8,8 @@ Stand: 2026-12-04. Priorität: **P1** = bald, **P2** = mittelfristig, **P3** = I
 |------|-------|-------|
 | P1 | Test-DB + Integrationstests der API-Routen (Postgres in Docker oder `pg-mem`) | Routen sind bislang nur per Typecheck/Build geprüft; Validierung ist unit-getestet, die Verdrahtung in den Routen nicht |
 | P1 | CI (GitHub Actions): typecheck, test, build | Schutz vor Regressionen bei PRs |
-| P2 | Letzten Admin nicht degradieren/löschen lassen | Sonst sperrt man sich aus der Admin-Ansicht aus |
-| P2 | Login-Rate-Limit | Schutz gegen Passwort-Raten |
-| P2 | Mindestlänge für Passwort auch bei Setup/Einladung (wie bei Admin-Änderung: 6+) | Konsistenz |
+| P2 | Rollen-/Rechteänderung wirkt erst nach erneutem Login (JWT enthält Rolle) – Rolle bei `auth()` aus der DB nachladen oder Session-Version | Degradierter Admin behält bis Token-Ablauf Admin-Rechte |
+| P3 | Login-Limit persistent/geteilt (DB oder Redis), falls mehrere Instanzen laufen | Aktuell In-Memory pro Prozess |
 | P3 | Playwright-E2E für Login → Task anlegen → Sprint abschließen | Deckt die Kernflows ab |
 
 ## Features
@@ -27,6 +26,9 @@ Stand: 2026-12-04. Priorität: **P1** = bald, **P2** = mittelfristig, **P3** = I
 
 ## Erledigt
 
+- 2026-12-04: Letzter Admin kann nicht degradiert/gelöscht werden (409)
+- 2026-12-04: Login-Rate-Limit (10 Fehlversuche pro Username / 15 min, In-Memory)
+- 2026-12-04: Einheitliche Username-/Passwortregeln (6–256 Zeichen) für Setup, Einladung, Admin (`src/lib/credentials.ts`)
 - 2026-12-04: Serverseitige Validierung für Task-/Sprint-/Epic-/Sync-Payloads (`src/lib/validation.ts`)
 - 2026-12-04: `/api/sync` in Transaktion, unbekannte Epic-/Sprint-IDs → 400 statt 500
 - 2026-12-04: Einheitliche Fehlerbehandlung (Prisma-Codes statt String-Vergleich, keine internen Fehlertexte an Clients)
