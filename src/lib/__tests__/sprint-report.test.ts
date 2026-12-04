@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildSprintReport, parseSprintReport, SPRINT_REPORT_VERSION, type SprintReportTask } from "../sprint-report";
+import { buildSprintReport, newlyClosedSprintIds, parseSprintReport, SPRINT_REPORT_VERSION, type SprintReportTask } from "../sprint-report";
 import type { Burndown } from "../burndown";
 
 const t = (id: string, status: string, estimate: number | null, title = id): SprintReportTask =>
@@ -51,5 +51,23 @@ describe("parseSprintReport", () => {
     expect(parseSprintReport("x")).toBeNull();
     expect(parseSprintReport({ version: 99, sprintId: "s" })).toBeNull();
     expect(parseSprintReport({ version: SPRINT_REPORT_VERSION, sprintId: "s", committedPoints: "8" })).toBeNull();
+  });
+});
+
+describe("newlyClosedSprintIds", () => {
+  it("returns sprints that the payload closes, ignoring ones already closed", () => {
+    const before = new Map([["a", "active"], ["b", "closed"], ["c", "planned"]]);
+    expect(newlyClosedSprintIds(before, [
+      { id: "a", status: "closed" },   // active → closed
+      { id: "b", status: "closed" },   // already closed
+      { id: "c", status: "active" },   // not closed
+      { id: "new", status: "closed" }, // created as closed
+    ])).toEqual(["a", "new"]);
+  });
+
+  it("uses the last entry when a sprint appears twice", () => {
+    const before = new Map([["a", "active"]]);
+    expect(newlyClosedSprintIds(before, [{ id: "a", status: "closed" }, { id: "a", status: "active" }])).toEqual([]);
+    expect(newlyClosedSprintIds(before, [{ id: "a", status: "active" }, { id: "a", status: "closed" }])).toEqual(["a"]);
   });
 });

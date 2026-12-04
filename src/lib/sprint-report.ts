@@ -100,3 +100,19 @@ export function parseSprintReport(json: unknown): SprintReport | null {
   if (!Array.isArray(r.completed) || !Array.isArray(r.carriedOver)) return null;
   return r as SprintReport;
 }
+
+/**
+ * Sprints that a sync payload moves into "closed" (from any other status, or
+ * created as closed). Used to snapshot sprints closed from the Obsidian vault.
+ * A sprint listed twice counts by its last entry, like the upserts do.
+ */
+export function newlyClosedSprintIds(
+  before:   ReadonlyMap<string, string>,
+  incoming: readonly { id: string; status: string }[],
+): string[] {
+  const finalStatus = new Map<string, string>();
+  for (const s of incoming) finalStatus.set(s.id, s.status);
+  return [...finalStatus]
+    .filter(([id, status]) => status === "closed" && before.get(id) !== "closed")
+    .map(([id]) => id);
+}

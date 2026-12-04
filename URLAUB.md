@@ -32,7 +32,7 @@ Tasks sogar archiviert. Das Vorhaben baut darauf eine kleine Auswertung:
       ins Backlog zurück) wird beim Schließen gespeichert (`SprintReport`), Anzeige auf der Sprints-Seite.
 - [x] **M5 – Velocity & Planungshilfe:** Velocity-Übersicht über geschlossene Sprints, beim Planen eines Sprints
       „geplant X SP vs. Ø Y SP der letzten 3 Sprints“.
-- [ ] **M6 – Doku & Feinschliff:** README, ROADMAP, Obsidian-Hinweise, Aufräumen, PR-Beschreibung.
+- [x] **M6 – Doku & Feinschliff:** README, ROADMAP, Obsidian-Hinweise, Aufräumen, PR-Beschreibung.
 
 ## Risiken
 
@@ -103,5 +103,11 @@ Tasks sogar archiviert. Das Vorhaben baut darauf eine kleine Auswertung:
   (erste Fassung hatte zu große Schrift → breitere viewBox).
 - **Grenzen:** Velocity zählt nur Sprints mit Bericht (also ab M4 geschlossene). Der Hinweis erscheint nicht im
   Backlog beim Zuweisen, nur auf der Sprints-Seite.
-- **Nächster Lauf:** M6 (README/ROADMAP/Obsidian-Hinweise, Aufräumen, PR-Beschreibung final). Optional, falls Zeit:
-  Bericht auch beim Schließen über den Obsidian-Sync erzeugen (bekannte Lücke aus M4).
+- **M6 erledigt:** README (Abschnitt „Sprint-Auswertung“, Sync-Hinweis, Projektstruktur), ROADMAP (Burndown
+  erledigt, Folgeideen als P3). Lücke aus M4 geschlossen: Setzt der Obsidian-Sync einen Sprint auf `closed`, wird
+  nach der Transaktion ein Bericht gespeichert (Akteur `obsidian-sync`; reine Hilfsfunktion `newlyClosedSprintIds`
+  mit Tests; ein vorhandener Bericht wird nicht überschrieben, damit ein alter Vault-Stand keinen leeren Bericht
+  erzeugt). Aufgeräumt: `SprintsClient` hatte eine eigene Kopie des Task-Dialogs (ohne History/Kommentare/Tags) –
+  ersetzt durch die gemeinsame `TaskDetailModal` (gleiche Props, gleiches Löschverhalten).
+  Hinweise für Jason (Migrationen, Test mit echter DB) in `TODO-Jason.md`.
+- **Vorhaben inhaltlich fertig.** Offen bleibt nur, was eine echte DB braucht (siehe Risiken/TODO-Jason).
