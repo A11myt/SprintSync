@@ -5,6 +5,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { auth } from "@/auth";
+import { errorResponse } from "@/lib/api";
 import { hashPassword, requireAdmin } from "@/lib/auth-helpers";
 
 export async function GET() {
@@ -17,8 +18,8 @@ export async function GET() {
       select:  { id: true, username: true, role: true, createdAt: true },
     });
     return NextResponse.json(users);
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err) {
+    return errorResponse(err);
   }
 }
 
@@ -51,7 +52,7 @@ export async function POST(req: NextRequest) {
       { id: user.id, username: user.username, role: user.role },
       { status: 201 }
     );
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err) {
+    return errorResponse(err);
   }
 }

@@ -5,6 +5,7 @@
 import { NextResponse } from "next/server";
 import { getNotifications, markNotificationsRead } from "@/lib/data";
 import { auth } from "@/auth";
+import { errorResponse } from "@/lib/api";
 
 export async function GET() {
   try {
@@ -12,8 +13,8 @@ export async function GET() {
     if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     return NextResponse.json(await getNotifications(session.user.name!));
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err) {
+    return errorResponse(err);
   }
 }
 
@@ -24,7 +25,7 @@ export async function POST() {
 
     await markNotificationsRead(session.user.name!);
     return new NextResponse(null, { status: 204 });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err) {
+    return errorResponse(err);
   }
 }

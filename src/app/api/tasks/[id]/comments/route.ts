@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getComments, createComment, getTask } from "@/lib/data";
 import { db } from "@/lib/db";
 import { auth } from "@/auth";
+import { errorResponse } from "@/lib/api";
 
 export async function GET(
   _req: NextRequest,
@@ -17,8 +18,8 @@ export async function GET(
 
     const { id } = await params;
     return NextResponse.json(await getComments(id));
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err) {
+    return errorResponse(err);
   }
 }
 
@@ -32,7 +33,9 @@ export async function POST(
 
     const { id }   = await params;
     const { body } = await req.json();
-    if (!body?.trim()) return NextResponse.json({ error: "Body required" }, { status: 400 });
+    if (typeof body !== "string" || !body.trim()) {
+      return NextResponse.json({ error: "Body required" }, { status: 400 });
+    }
 
     const author  = session.user.name!;
     const comment = await createComment(id, author, body.trim());
@@ -57,7 +60,7 @@ export async function POST(
     }
 
     return NextResponse.json(comment, { status: 201 });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err) {
+    return errorResponse(err);
   }
 }
