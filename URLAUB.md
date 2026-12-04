@@ -30,7 +30,7 @@ Tasks sogar archiviert. Das Vorhaben baut darauf eine kleine Auswertung:
       Abhängigkeit im Dashboard.
 - [x] **M4 – Sprint-Bericht beim Abschluss:** Snapshot (zugesagt, erledigt, nachträglich hinzugefügt/entfernt,
       ins Backlog zurück) wird beim Schließen gespeichert (`SprintReport`), Anzeige auf der Sprints-Seite.
-- [ ] **M5 – Velocity & Planungshilfe:** Velocity-Übersicht über geschlossene Sprints, beim Planen eines Sprints
+- [x] **M5 – Velocity & Planungshilfe:** Velocity-Übersicht über geschlossene Sprints, beim Planen eines Sprints
       „geplant X SP vs. Ø Y SP der letzten 3 Sprints“.
 - [ ] **M6 – Doku & Feinschliff:** README, ROADMAP, Obsidian-Hinweise, Aufräumen, PR-Beschreibung.
 
@@ -53,6 +53,8 @@ Tasks sogar archiviert. Das Vorhaben baut darauf eine kleine Auswertung:
 3. **Sync-Akteur:** Annahme: Änderungen aus Obsidian erscheinen als `obsidian-sync`. Passt der Name?
 4. **Burndown-Einheit:** Annahme: Story Points; Tasks ohne Schätzung zählen 0 (Anzahl Tasks als Zweitlinie).
    Oder lieber Anzahl Tasks als Hauptgröße?
+5. **Velocity-Schwellen:** Annahme: Ø der letzten 3 abgeschlossenen Sprints (erledigte Punkte); Hinweis „mehr als
+   üblich“ ab > 120 %, „Luft nach oben“ unter 80 %. Konstanten in `src/lib/velocity.ts`. Passen Fenster/Schwellen?
 
 ## Stand
 
@@ -87,3 +89,19 @@ Tasks sogar archiviert. Das Vorhaben baut darauf eine kleine Auswertung:
   Sprints, die vor diesem Stand geschlossen wurden, haben ebenfalls keinen (Anzeige wie bisher).
 - **Nächster Lauf:** M5 (Velocity aus den gespeicherten Berichten: kleine Balken je Sprint + Ø der letzten 3; im
   „New Sprint“-/Planungsbereich „geplant X pts vs. Ø Y“). Danach M6 (README/ROADMAP, Aufräumen).
+
+### Lauf 2 (2026-12-04)
+
+- `origin/main` hatte nichts Neues; Verify vorab grün (95 Tests).
+- **M5 erledigt:** reine Logik `src/lib/velocity.ts` (`computeVelocity`: Berichte nach Sprint-Ende sortiert,
+  Ø erledigter Punkte der letzten 3; `planningHint`: geplant vs. Ø mit Stufe over/ok/under/unknown) + 7 Tests.
+  `VelocityChart` (SVG ohne Abhängigkeit: Balken zugesagt/erledigt, gestrichelte Ø-Linie, Tooltips, `sr-only`-Tabelle,
+  max. 8 Sprints, unter ~560 px seitlich scrollbar). Sprints-Seite: Karte „Velocity“ über der Liste und je
+  geplantem/aktivem Sprint die Zeile „Planned X pts · Ø Y pts (last 3 sprints)“ farbig nach Stufe. Beides nur, wenn es
+  mindestens einen gespeicherten Bericht gibt und Story Points eingeschaltet sind. Keine neue API nötig: die Berichte
+  lädt die Seite seit M4 ohnehin. Statisch gerendert (Desktop 1000 px, Handy 420 px) und per Screenshot angeschaut
+  (erste Fassung hatte zu große Schrift → breitere viewBox).
+- **Grenzen:** Velocity zählt nur Sprints mit Bericht (also ab M4 geschlossene). Der Hinweis erscheint nicht im
+  Backlog beim Zuweisen, nur auf der Sprints-Seite.
+- **Nächster Lauf:** M6 (README/ROADMAP/Obsidian-Hinweise, Aufräumen, PR-Beschreibung final). Optional, falls Zeit:
+  Bericht auch beim Schließen über den Obsidian-Sync erzeugen (bekannte Lücke aus M4).

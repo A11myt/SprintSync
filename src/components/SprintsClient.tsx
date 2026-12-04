@@ -1,10 +1,12 @@
 "use client";
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useMemo } from "react";
 import { useSession } from "next-auth/react";
 import type { Sprint, Task, Epic, BoardSettings } from "@/lib/data";
 import type { SprintReport, SprintReportTask } from "@/lib/sprint-report";
+import { computeVelocity, planningHint, OVER_COMMIT_RATIO, UNDER_COMMIT_RATIO, type PlanningLevel } from "@/lib/velocity";
 import BurndownChart from "./BurndownChart";
+import VelocityChart from "./VelocityChart";
 
 interface Props {
   initialSprints: Sprint[];
@@ -57,6 +59,20 @@ export function SprintReportPanel({ report }: { report: SprintReport }) {
     </div>
   );
 }
+
+const PLANNING_COLOR: Record<PlanningLevel, string> = {
+  over:    "text-orange",
+  ok:      "text-success",
+  under:   "text-muted",
+  unknown: "text-muted",
+};
+
+const PLANNING_NOTE: Record<PlanningLevel, string> = {
+  over:    "more than the team usually completes",
+  ok:      "in line with recent sprints",
+  under:   "room for more",
+  unknown: "",
+};
 
 function daysLeft(endDate: string) {
   return Math.ceil((new Date(endDate).getTime() - Date.now()) / 86_400_000);
@@ -503,6 +519,7 @@ export default function SprintsClient({ initialSprints, tasks: initialTasks, epi
   }, []);
 
   const epicMap = Object.fromEntries(epics.map(e => [e.id, e]));
+  const velocity = useMemo(() => computeVelocity(Object.values(reports)), [reports]);
 
   function sprintStats(sprintId: string) {
     const st   = tasks.filter(t => t.sprint === sprintId);
@@ -564,6 +581,20 @@ export default function SprintsClient({ initialSprints, tasks: initialTasks, epi
           + Sprint
         </button>
       </div>
+
+      {/* Velocity across closed sprints (from stored reports) */}
+      {showStoryPoints && velocity.entries.length > 0 && (
+        <div className="bg-surface border border-secondary rounded-sm p-4 mb-4">
+          <div className="flex items-baseline justify-between mb-2">
+            <span className="label">Velocity</span>
+            <span className="text-xs text-muted">
+              Ø <span className="text-ink font-medium">{velocity.average}</span> pts / sprint
+              {" "}(last {velocity.basedOn === 1 ? "sprint" : `${velocity.basedOn} sprints`})
+            </span>
+          </div>
+          <VelocityChart velocity={velocity} />
+        </div>
+      )}
 
       {/* Sprint list */}
       <div className="flex flex-col gap-2">
@@ -651,6 +682,20 @@ export default function SprintsClient({ initialSprints, tasks: initialTasks, epi
                   </div>
                 ))}
               </div>
+
+              {/* Planning hint: planned points vs. recent velocity */}
+              {showStoryPoints && sprint.status !== "closed" && velocity.entries.length > 0 && (() => {
+                const hint = planningHint(stats.points, velocity);
+                return (
+                  <div
+                    className={`text-xs mb-3 ${PLANNING_COLOR[hint.level]}`}
+                    title={`Flagged above ${Math.round(OVER_COMMIT_RATIO * 100)}% or below ${Math.round(UNDER_COMMIT_RATIO * 100)}% of the average completed points.`}
+                  >
+                    {hint.text}
+                    {PLANNING_NOTE[hint.level] && <span className="text-dim"> · {PLANNING_NOTE[hint.level]}</span>}
+                  </div>
+                );
+              })()}
 
               {/* Actions */}
               <div className="flex gap-1.5 flex-wrap">
