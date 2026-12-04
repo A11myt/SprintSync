@@ -6,12 +6,13 @@ Schlankes, selbst gehostetes Sprint-Board für kleine Teams – mit Zwei-Wege-Sy
 
 - **Dashboard** mit aktivem Sprint, Fortschritt und eigenen Aufgaben
 - **Board** (Kanban: backlog → todo → in-progress → review → done)
+- **Filter** in Board und Backlog nach Epic, Priorität und Tag (merkt sich die letzte Auswahl)
 - **Backlog**, **Sprints** (planen, aktivieren, abschließen) und **Epics**
 - Aufgaben mit Priorität, Assignee, Story Points, Fälligkeitsdatum, Tags und Markdown-Text
 - **Kommentare** mit Benachrichtigungen an Assignee und Ersteller
 - **Benachrichtigung bei Zuweisung** einer Aufgabe (außer bei Selbstzuweisung)
 - **Command Palette** (`Ctrl/Cmd + K`)
-- **Benutzerverwaltung**: erster User wird Admin (`/setup`), weitere per Einladungslink; Rollen `admin`/`member`, Zusatzrecht `canDelete`
+- **Benutzerverwaltung**: erster User wird Admin (`/setup`), weitere per Einladungslink; Rollen `admin`/`member`, Zusatzrecht `canDelete`; Rechteänderungen und Löschungen wirken sofort (Rolle wird bei jeder Session-Prüfung aus der DB gelesen)
 - **Obsidian-Sync** über `GET/POST /api/sync` (API-Key)
 
 ## Stack
