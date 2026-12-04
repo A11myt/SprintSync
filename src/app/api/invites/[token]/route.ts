@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { hashPassword, requireAdmin } from "@/lib/auth-helpers";
+import { validatePassword, validateUsername } from "@/lib/credentials";
 
 class InviteAlreadyUsedError extends Error {}
 
@@ -35,13 +36,13 @@ export async function POST(
     return NextResponse.json({ error: "Invalid or expired invite" }, { status: 410 });
   }
 
-  const body     = await req.json();
-  const username = body.username?.trim();
-  const password = body.password;
-
-  if (!username || !password) {
-    return NextResponse.json({ error: "username and password required" }, { status: 400 });
-  }
+  const body = await req.json().catch(() => null);
+  const u = validateUsername(body?.username);
+  if (!u.ok) return NextResponse.json({ error: u.error }, { status: 400 });
+  const p = validatePassword(body?.password);
+  if (!p.ok) return NextResponse.json({ error: p.error }, { status: 400 });
+  const username = u.value;
+  const password = p.value;
 
   const existing = await db.user.findUnique({ where: { username } });
   if (existing) {

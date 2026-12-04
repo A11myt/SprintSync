@@ -242,7 +242,11 @@ export default function AdminClient({ initialUsers, initialInvites, currentUserI
       headers: { "Content-Type": "application/json" },
       body:    JSON.stringify({ role: newRole }),
     });
-    if (!res.ok) { alert("Failed to update role"); return; }
+    if (!res.ok) {
+      const j = await res.json().catch(() => ({}));
+      alert(j.error ?? "Failed to update role");
+      return;
+    }
     const updated = await res.json();
     setUsers(prev => prev.map(u => u.id === updated.id ? { ...u, role: updated.role } : u));
   }, []);

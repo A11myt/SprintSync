@@ -78,6 +78,7 @@ export default function SetupForm() {
         <label className="field-label">Password</label>
         <input
           type="password"
+          minLength={6}
           name="password"
           className="field-input"
           required
@@ -87,6 +88,7 @@ export default function SetupForm() {
         <label className="field-label">Confirm Password</label>
         <input
           type="password"
+          minLength={6}
           name="confirm"
           className="field-input"
           required

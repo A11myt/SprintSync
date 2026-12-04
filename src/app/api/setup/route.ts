@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { errorResponse } from "@/lib/api";
 import { hashPassword } from "@/lib/auth-helpers";
+import { validatePassword, validateUsername } from "@/lib/credentials";
 
 export async function POST(req: NextRequest) {
   try {
@@ -15,12 +16,12 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const username = body.username?.trim();
-    const password = body.password;
-
-    if (!username || !password) {
-      return NextResponse.json({ error: "username and password required" }, { status: 400 });
-    }
+    const u = validateUsername(body?.username);
+    if (!u.ok) return NextResponse.json({ error: u.error }, { status: 400 });
+    const p = validatePassword(body?.password);
+    if (!p.ok) return NextResponse.json({ error: p.error }, { status: 400 });
+    const username = u.value;
+    const password = p.value;
 
     const { salt, hash } = hashPassword(password);
     const user = await db.user.create({

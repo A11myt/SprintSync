@@ -1,10 +1,45 @@
 /**
  * PATCH  /api/users/[id] → Update role or password (admin only)
  * DELETE /api/users/[id] → Delete user (admin only, cannot delete self)
+ *
+ * The last remaining admin can neither be demoted nor deleted, otherwise
+ * nobody could reach the admin area any more.
  */
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { hashPassword, requireAdmin, isNotFound } from "@/lib/auth-helpers";
+import { removesLastAdmin, validatePassword, type UserChange } from "@/lib/credentials";
+
+class LastAdminError extends Error {}
+
+const LAST_ADMIN_RESPONSE = () =>
+  NextResponse.json({ error: "Cannot remove the last admin" }, { status: 409 });
+
+/** Concurrent admin changes are retried by the client; tell it so. */
+const isSerializationFailure = (err: unknown) =>
+  err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2034";
+
+/**
+ * Runs `apply` in a serializable transaction after checking that `change`
+ * keeps at least one admin. Serializable isolation prevents two admins from
+ * demoting each other at the same time and ending up with none.
+ */
+async function withAdminGuard<T>(
+  id: string,
+  change: UserChange,
+  apply: (tx: Prisma.TransactionClient) => Promise<T>,
+): Promise<T> {
+  return db.$transaction(async tx => {
+    const target = await tx.user.findUnique({ where: { id }, select: { role: true } });
+    if (target) {
+      const adminCount = await tx.user.count({ where: { role: "admin" } });
+      if (removesLastAdmin(target.role, change, adminCount)) throw new LastAdminError();
+    }
+    // Missing user: let `apply` raise P2025 → 404.
+    return apply(tx);
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+}
 
 type Role = "admin" | "member";
 
@@ -16,7 +51,10 @@ export async function PATCH(
   if ("response" in guard) return guard.response;
 
   const { id } = await params;
-  const body = await req.json();
+  const body = await req.json().catch(() => null);
+  if (!body || typeof body !== "object") {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
 
   const data: { role?: Role; passwordHash?: string; passwordSalt?: string; permissions?: string[] } = {};
 
@@ -40,10 +78,9 @@ export async function PATCH(
   }
 
   if (body.password !== undefined) {
-    if (typeof body.password !== "string" || body.password.length < 6) {
-      return NextResponse.json({ error: "Password must be at least 6 characters" }, { status: 400 });
-    }
-    const { salt, hash } = hashPassword(body.password);
+    const p = validatePassword(body.password);
+    if (!p.ok) return NextResponse.json({ error: p.error }, { status: 400 });
+    const { salt, hash } = hashPassword(p.value);
     data.passwordHash = hash;
     data.passwordSalt = salt;
   }
@@ -53,13 +90,17 @@ export async function PATCH(
   }
 
   try {
-    const user = await db.user.update({
-      where: { id },
-      data,
-      select: { id: true, username: true, role: true, permissions: true, createdAt: true },
-    });
+    const select = { id: true, username: true, role: true, permissions: true, createdAt: true } as const;
+    const user = data.role !== undefined
+      ? await withAdminGuard(id, { kind: "role", role: data.role }, tx =>
+          tx.user.update({ where: { id }, data, select }))
+      : await db.user.update({ where: { id }, data, select });
     return NextResponse.json(user);
   } catch (err) {
+    if (err instanceof LastAdminError) return LAST_ADMIN_RESPONSE();
+    if (isSerializationFailure(err)) {
+      return NextResponse.json({ error: "Concurrent update, please retry" }, { status: 409 });
+    }
     if (isNotFound(err)) return NextResponse.json({ error: "User not found" }, { status: 404 });
     console.error("User update error:", err);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
@@ -80,9 +121,13 @@ export async function DELETE(
   }
 
   try {
-    await db.user.delete({ where: { id } });
+    await withAdminGuard(id, { kind: "delete" }, tx => tx.user.delete({ where: { id } }));
     return NextResponse.json({ ok: true });
   } catch (err) {
+    if (err instanceof LastAdminError) return LAST_ADMIN_RESPONSE();
+    if (isSerializationFailure(err)) {
+      return NextResponse.json({ error: "Concurrent update, please retry" }, { status: 409 });
+    }
     if (isNotFound(err)) return NextResponse.json({ error: "User not found" }, { status: 404 });
     console.error("User delete error:", err);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
