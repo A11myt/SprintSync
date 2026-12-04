@@ -4,6 +4,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSprints, updateSprint, getTasks, updateTask, deleteTask } from "@/lib/data";
 import { auth } from "@/auth";
+import { errorResponse, invalid } from "@/lib/api";
+import { parseSprintPatch } from "@/lib/validation";
 
 export async function PATCH(
   req: NextRequest,
@@ -14,8 +16,9 @@ export async function PATCH(
     if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     const { id } = await params;
-    const body = await req.json();
-    const { moveOpenToBacklog, ...patch } = body;
+    const parsed = parseSprintPatch(await req.json());
+    if (!parsed.ok) return invalid(parsed.errors);
+    const { moveOpenToBacklog, ...patch } = parsed.value;
 
     // When activating: deactivate any currently active sprint
     if (patch.status === "active") {
@@ -43,8 +46,7 @@ export async function PATCH(
 
     const sprint = await updateSprint(id, patch);
     return NextResponse.json(sprint);
-  } catch (err: any) {
-    const status = err.message?.includes("Record to update not found") ? 404 : 500;
-    return NextResponse.json({ error: err.message }, { status });
+  } catch (err) {
+    return errorResponse(err);
   }
 }

@@ -3,8 +3,11 @@
  * POST /api/tasks   → Create new task
  */
 import { NextRequest, NextResponse } from "next/server";
-import { getTasks, createTask } from "@/lib/data";
+import { getTasks, createTask, notifyAssignee } from "@/lib/data";
 import { auth } from "@/auth";
+import { errorResponse, invalid } from "@/lib/api";
+import { parseTaskCreate } from "@/lib/validation";
+
 
 export async function GET(req: NextRequest) {
   try {
@@ -23,8 +26,8 @@ export async function GET(req: NextRequest) {
     if (epic)   tasks = tasks.filter(t => t.epic   === epic);
 
     return NextResponse.json(tasks);
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err) {
+    return errorResponse(err);
   }
 }
 
@@ -33,25 +36,14 @@ export async function POST(req: NextRequest) {
     const session = await auth();
     if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-    const body = await req.json();
-    if (!body.title?.trim()) {
-      return NextResponse.json({ error: "title required" }, { status: 400 });
-    }
-    const task = await createTask({
-      title:     body.title.trim(),
-      status:    body.status   ?? "backlog",
-      priority:  body.priority ?? "medium",
-      epic:      body.epic     ?? undefined,
-      sprint:    body.sprint   ?? undefined,
-      assignee:  body.assignee ?? undefined,
-      createdBy: session?.user?.name ?? undefined,
-      tags:      body.tags     ?? [],
-      estimate:  body.estimate ?? undefined,
-      due:       body.due      ?? undefined,
-      body:      body.body     ?? "",
-    });
+    const parsed = parseTaskCreate(await req.json());
+    if (!parsed.ok) return invalid(parsed.errors);
+
+    const createdBy = session.user?.name ?? undefined;
+    const task = await createTask({ ...parsed.value, createdBy });
+    await notifyAssignee(task, createdBy);
     return NextResponse.json(task, { status: 201 });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err) {
+    return errorResponse(err);
   }
 }

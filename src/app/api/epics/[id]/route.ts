@@ -5,6 +5,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { updateEpic, deleteEpic, getTasks } from "@/lib/data";
 import { auth } from "@/auth";
+import { errorResponse, invalid } from "@/lib/api";
+import { parseEpicPatch } from "@/lib/validation";
 
 export async function PATCH(
   req: NextRequest,
@@ -15,12 +17,13 @@ export async function PATCH(
     if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     const { id } = await params;
-    const body = await req.json();
-    const epic = await updateEpic(id, body);
+    const parsed = parseEpicPatch(await req.json());
+    if (!parsed.ok) return invalid(parsed.errors);
+
+    const epic = await updateEpic(id, parsed.value);
     return NextResponse.json(epic);
-  } catch (err: any) {
-    const status = err.message?.includes("Record to update not found") ? 404 : 500;
-    return NextResponse.json({ error: err.message }, { status });
+  } catch (err) {
+    return errorResponse(err);
   }
 }
 
@@ -43,8 +46,7 @@ export async function DELETE(
     }
     await deleteEpic(id);
     return new NextResponse(null, { status: 204 });
-  } catch (err: any) {
-    const status = err.message?.includes("Record to delete does not exist") ? 404 : 500;
-    return NextResponse.json({ error: err.message }, { status });
+  } catch (err) {
+    return errorResponse(err);
   }
 }

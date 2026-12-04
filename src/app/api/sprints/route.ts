@@ -5,6 +5,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSprints, createSprint } from "@/lib/data";
 import { auth } from "@/auth";
+import { errorResponse, invalid } from "@/lib/api";
+import { parseSprintCreate } from "@/lib/validation";
 
 export async function GET() {
   try {
@@ -13,8 +15,8 @@ export async function GET() {
 
     const sprints = await getSprints();
     return NextResponse.json(sprints);
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err) {
+    return errorResponse(err);
   }
 }
 
@@ -23,20 +25,15 @@ export async function POST(req: NextRequest) {
     const session = await auth();
     if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-    const body = await req.json();
-    if (!body.title?.trim()) {
-      return NextResponse.json({ error: "title required" }, { status: 400 });
-    }
+    const parsed = parseSprintCreate(await req.json());
+    if (!parsed.ok) return invalid(parsed.errors);
+
     const sprint = await createSprint({
-      title:     body.title.trim(),
-      goal:      body.goal      ?? "",
-      startDate: body.startDate ?? "",
-      endDate:   body.endDate   ?? "",
-      status:    body.status    ?? "planned",
-      createdBy: session?.user?.name ?? undefined,
+      ...parsed.value,
+      createdBy: session.user?.name ?? undefined,
     });
     return NextResponse.json(sprint, { status: 201 });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err) {
+    return errorResponse(err);
   }
 }

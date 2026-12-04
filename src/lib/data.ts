@@ -5,6 +5,7 @@
 
 import { db } from "./db";
 import { epicIdBase, nextSprintId, uniqueEpicId } from "./ids";
+import { assignmentNotification } from "./notifications";
 
 // ─── Types ────────────────────────────────────────────────────
 
@@ -246,6 +247,18 @@ export async function getNotifications(recipient: string): Promise<Notification[
     take:    30,
   });
   return rows.map(toNotification);
+}
+
+/** Notifies the task's assignee that `actor` assigned it to them (no-op for self-assignment). */
+export async function notifyAssignee(task: Task, actor: string | undefined): Promise<void> {
+  const draft = assignmentNotification(task, actor);
+  if (!draft) return;
+  try {
+    await db.notification.create({ data: draft });
+  } catch (err) {
+    // A failed notification must not fail the task change itself.
+    console.error("notifyAssignee failed", err);
+  }
 }
 
 export async function markNotificationsRead(recipient: string): Promise<void> {
