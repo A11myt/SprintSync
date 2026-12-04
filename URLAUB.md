@@ -1,0 +1,66 @@
+# Urlaubsvorhaben: Sprint-Auswertung (Verlauf, Burndown, Velocity, Sprint-Bericht)
+
+Branch: `claude/urlaub-20261204` · Zeitraum: 2026-12-04 bis 2026-12-07 · ein Draft-PR am Ende
+
+## Ziel
+
+SprintSync zeigt bisher nur den *aktuellen* Zustand. Was in einem Sprint passiert ist (wer hat wann was geändert,
+wie lief der Sprint, wie viel schafft das Team pro Sprint), geht verloren – beim Sprint-Abschluss werden erledigte
+Tasks sogar archiviert. Das Vorhaben baut darauf eine kleine Auswertung:
+
+1. ein **Aktivitätsprotokoll** pro Task (Feldänderungen mit Akteur und Zeitpunkt),
+2. darauf aufbauend **Burndown** für den aktiven Sprint, **Velocity** über abgeschlossene Sprints
+   und einen **Sprint-Bericht**, der beim Abschluss festgehalten wird.
+
+## Warum
+
+- Burndown steht als P2 in `docs/ROADMAP.md`; ohne Verlauf lässt er sich nicht ehrlich berechnen.
+- Für kleine Teams ist „Was ist mit diesem Task passiert?“ die häufigste Frage im Alltag.
+- Velocity hilft beim Planen des nächsten Sprints (geplante Punkte vs. Durchschnitt).
+
+## Meilensteine
+
+- [x] **M1 – Aktivitätsprotokoll (Datenbasis):** Modell `TaskEvent` + Migration, reine Diff-Logik
+      `src/lib/activity.ts` mit Tests, Protokollierung bei Anlegen/Ändern/Archivieren über UI-API, Sprint-Abschluss
+      und Obsidian-Sync (Akteur `obsidian-sync`).
+- [ ] **M2 – Verlauf im Task-Dialog:** `GET /api/tasks/[id]/activity`, Anzeige im `TaskDetailModal` als Zeitleiste
+      zusammen mit Kommentaren (reine Formatierung in `activity.ts`, getestet).
+- [ ] **M3 – Burndown-Berechnung + Chart:** reine Funktion `src/lib/burndown.ts` (Ereignisse rückwärts abspielen →
+      verbleibende Story Points pro Tag + Ideallinie; Fallback für Sprints ohne Verlauf), SVG-Chart ohne neue
+      Abhängigkeit im Dashboard.
+- [ ] **M4 – Sprint-Bericht beim Abschluss:** Snapshot (zugesagt, erledigt, nachträglich hinzugefügt/entfernt,
+      ins Backlog zurück) wird beim Schließen gespeichert (`SprintReport`), Anzeige auf der Sprints-Seite.
+- [ ] **M5 – Velocity & Planungshilfe:** Velocity-Übersicht über geschlossene Sprints, beim Planen eines Sprints
+      „geplant X SP vs. Ø Y SP der letzten 3 Sprints“.
+- [ ] **M6 – Doku & Feinschliff:** README, ROADMAP, Obsidian-Hinweise, Aufräumen, PR-Beschreibung.
+
+## Risiken
+
+- **Keine Test-DB auf der Box:** Migrationen und Routen sind nur per Typecheck/Build geprüft. Ein Versuch,
+  `embedded-postgres` zu installieren, wurde von der Sandbox abgelehnt. Deshalb steckt alle Logik in reinen,
+  getesteten Modulen; die DB-Teile bleiben dünn.
+- **Alte Daten ohne Verlauf:** Für Änderungen vor der Migration gibt es keine Ereignisse. Burndown/Bericht nutzen
+  dann den aktuellen Stand als Näherung und kennzeichnen das.
+- **Datenmenge:** Ein Ereignis pro geändertem Feld. Für kleine Teams unkritisch; Body-Änderungen speichern keinen
+  Text (nur „geändert“), damit die Tabelle klein bleibt.
+- **Obsidian-Sync** schickt immer komplette Objekte; protokolliert werden nur echte Unterschiede.
+
+## Fragen an Jason
+
+1. **Body-Änderungen:** Annahme: nur „Beschreibung geändert“ protokollieren, ohne alten/neuen Text. Willst du
+   einen Diff/alten Text sehen können?
+2. **Aufbewahrung:** Annahme: Ereignisse bleiben unbegrenzt. Soll nach X Monaten aufgeräumt werden?
+3. **Sync-Akteur:** Annahme: Änderungen aus Obsidian erscheinen als `obsidian-sync`. Passt der Name?
+4. **Burndown-Einheit:** Annahme: Story Points; Tasks ohne Schätzung zählen 0 (Anzahl Tasks als Zweitlinie).
+   Oder lieber Anzahl Tasks als Hauptgröße?
+
+## Stand
+
+### Lauf 1 (2026-12-04)
+
+- Plan geschrieben.
+- **M1 erledigt:** Tabelle `TaskEvent` (Migration `20261204230000_add_task_events`, SQL gegen
+  `prisma migrate diff --from-empty` abgeglichen), reine Logik in `src/lib/activity.ts` (+ Tests).
+  `createTask`/`updateTask`/`deleteTask` schreiben Task und Ereignisse in einer Transaktion; Akteur kommt aus der
+  Session. Sync protokolliert nur echte Unterschiede als `obsidian-sync`. Sprint-Abschluss läuft jetzt
+  sequenziell statt `Promise.all` (jede Änderung ist eine eigene Transaktion → Pool nicht fluten).

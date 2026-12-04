@@ -11,6 +11,8 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { logChanges } from "@/lib/data";
+import { SYNC_ACTOR } from "@/lib/activity";
 import { safeEqual } from "@/lib/safe-equal";
 import { errorResponse, invalid } from "@/lib/api";
 import { findUnknownSyncRefs, parseSyncPayload } from "@/lib/validation";
@@ -59,9 +61,14 @@ export async function POST(req: NextRequest) {
       for (const { id, ...data } of sprints) {
         await tx.sprint.upsert({ where: { id }, update: data, create: { id, ...data } });
       }
+      // Activity log: only real differences are logged (the plugin always sends full objects).
+      const existing = new Map(
+        (await tx.task.findMany({ where: { id: { in: tasks.map(t => t.id) } } })).map(t => [t.id, t]),
+      );
       for (const { id, epic, sprint, ...rest } of tasks) {
-        const data = { ...rest, epicId: epic, sprintId: sprint };
-        await tx.task.upsert({ where: { id }, update: data, create: { id, ...data } });
+        const data  = { ...rest, epicId: epic, sprintId: sprint };
+        const after = await tx.task.upsert({ where: { id }, update: data, create: { id, ...data } });
+        await logChanges(tx, id, existing.get(id) ?? null, after, SYNC_ACTOR);
       }
       return { tasks: tasks.length, sprints: sprints.length, epics: epics.length };
     }, { timeout: 30_000 });

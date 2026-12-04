@@ -3,9 +3,11 @@
  * Async data-access layer backed by Prisma / PostgreSQL.
  */
 
+import type { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { epicIdBase, nextSprintId, uniqueEpicId } from "./ids";
 import { assignmentNotification } from "./notifications";
+import { creationEvent, diffTask, snapshotFromRow } from "./activity";
 
 // ─── Types ────────────────────────────────────────────────────
 
@@ -135,20 +137,24 @@ export async function getTask(id: string): Promise<Task | null> {
 export async function createTask(
   data: Omit<Task, "id" | "created" | "updated">
 ): Promise<Task> {
-  const row = await db.task.create({
-    data: {
-      title:     data.title,
-      status:    data.status,
-      priority:  data.priority,
-      epicId:    data.epic       ?? null,
-      sprintId:  data.sprint     ?? null,
-      assignee:  data.assignee   ?? null,
-      createdBy: data.createdBy  ?? null,
-      tags:      data.tags ?? [],
-      estimate:  data.estimate   ?? null,
-      due:       data.due        ?? null,
-      body:      data.body       ?? "",
-    },
+  const row = await db.$transaction(async tx => {
+    const created = await tx.task.create({
+      data: {
+        title:     data.title,
+        status:    data.status,
+        priority:  data.priority,
+        epicId:    data.epic       ?? null,
+        sprintId:  data.sprint     ?? null,
+        assignee:  data.assignee   ?? null,
+        createdBy: data.createdBy  ?? null,
+        tags:      data.tags ?? [],
+        estimate:  data.estimate   ?? null,
+        due:       data.due        ?? null,
+        body:      data.body       ?? "",
+      },
+    });
+    await tx.taskEvent.create({ data: creationEvent(created.id, data.createdBy) });
+    return created;
   });
   return toTask(row);
 }
@@ -167,30 +173,61 @@ export type TaskPatch = Partial<
   }
 >;
 
+/**
+ * Applies `patch` and logs one TaskEvent per actually changed field.
+ * `actor` is the username shown in the activity log (null = unknown).
+ */
 export async function updateTask(
   id: string,
-  patch: TaskPatch
+  patch: TaskPatch,
+  actor: string | null = null,
 ): Promise<Task> {
-  const row = await db.task.update({
-    where: { id },
-    data: {
-      ...(patch.title     !== undefined && { title:    patch.title }),
-      ...(patch.status    !== undefined && { status:   patch.status }),
-      ...(patch.priority  !== undefined && { priority: patch.priority }),
-      ...(patch.epic      !== undefined && { epicId:   patch.epic ?? null }),
-      ...(patch.sprint    !== undefined && { sprintId: patch.sprint ?? null }),
-      ...(patch.assignee  !== undefined && { assignee: patch.assignee ?? null }),
-      ...(patch.tags      !== undefined && { tags:     patch.tags }),
-      ...(patch.estimate  !== undefined && { estimate: patch.estimate ?? null }),
-      ...(patch.due       !== undefined && { due:      patch.due ?? null }),
-      ...(patch.body      !== undefined && { body:     patch.body }),
-    },
+  const row = await db.$transaction(async tx => {
+    const before = await tx.task.findUniqueOrThrow({ where: { id } });
+    const after  = await tx.task.update({
+      where: { id },
+      data: {
+        ...(patch.title     !== undefined && { title:    patch.title }),
+        ...(patch.status    !== undefined && { status:   patch.status }),
+        ...(patch.priority  !== undefined && { priority: patch.priority }),
+        ...(patch.epic      !== undefined && { epicId:   patch.epic ?? null }),
+        ...(patch.sprint    !== undefined && { sprintId: patch.sprint ?? null }),
+        ...(patch.assignee  !== undefined && { assignee: patch.assignee ?? null }),
+        ...(patch.tags      !== undefined && { tags:     patch.tags }),
+        ...(patch.estimate  !== undefined && { estimate: patch.estimate ?? null }),
+        ...(patch.due       !== undefined && { due:      patch.due ?? null }),
+        ...(patch.body      !== undefined && { body:     patch.body }),
+      },
+    });
+    await logChanges(tx, id, before, after, actor);
+    return after;
   });
   return toTask(row);
 }
 
-export async function deleteTask(id: string): Promise<void> {
-  await db.task.update({ where: { id }, data: { archived: true } });
+/** Archives (soft-deletes) a task and logs it. */
+export async function deleteTask(id: string, actor: string | null = null): Promise<void> {
+  await db.$transaction(async tx => {
+    const before = await tx.task.findUniqueOrThrow({ where: { id } });
+    const after  = await tx.task.update({ where: { id }, data: { archived: true } });
+    await logChanges(tx, id, before, after, actor);
+  });
+}
+
+type Tx = Prisma.TransactionClient;
+
+/** Writes the activity events for a task change inside the given transaction. */
+export async function logChanges(
+  tx: Tx,
+  taskId: string,
+  before: Parameters<typeof snapshotFromRow>[0] | null,
+  after:  Parameters<typeof snapshotFromRow>[0],
+  actor:  string | null | undefined,
+): Promise<void> {
+  const events = before
+    ? diffTask(taskId, snapshotFromRow(before), snapshotFromRow(after), actor)
+    : [creationEvent(taskId, actor)];
+  if (events.length) await tx.taskEvent.createMany({ data: events });
 }
 
 // ─── Comments ─────────────────────────────────────────────────

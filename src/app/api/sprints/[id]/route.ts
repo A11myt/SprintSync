@@ -30,18 +30,16 @@ export async function PATCH(
       );
     }
 
-    // When closing: move open tasks back to backlog, archive done tasks
+    // When closing: move open tasks back to backlog, archive done tasks.
+    // Sequential on purpose: each call is its own transaction (activity log),
+    // and many parallel transactions could exhaust the connection pool.
     if (patch.status === "closed" && moveOpenToBacklog) {
+      const actor = session.user?.name ?? null;
       const tasks = await getTasks();
-      const sprintTasks = tasks.filter(t => t.sprint === id);
-      await Promise.all([
-        ...sprintTasks
-          .filter(t => t.status !== "done")
-          .map(t => updateTask(t.id, { status: "backlog", sprint: null })),
-        ...sprintTasks
-          .filter(t => t.status === "done")
-          .map(t => deleteTask(t.id)),
-      ]);
+      for (const t of tasks.filter(t => t.sprint === id)) {
+        if (t.status === "done") await deleteTask(t.id, actor);
+        else await updateTask(t.id, { status: "backlog", sprint: null }, actor);
+      }
     }
 
     const sprint = await updateSprint(id, patch);
