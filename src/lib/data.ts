@@ -4,6 +4,7 @@
  */
 
 import { db } from "./db";
+import { epicIdBase, nextSprintId, uniqueEpicId } from "./ids";
 
 // ─── Types ────────────────────────────────────────────────────
 
@@ -113,15 +114,6 @@ export function toEpic(row: any): Epic {
     color:       row.color ?? "#888",
     status:      row.status as Epic["status"],
   };
-}
-
-export function slugify(str: string): string {
-  return str
-    .toLowerCase()
-    .replace(/\s+/g, "-")
-    .replace(/[^a-z0-9\-äöüß]/g, "")
-    .replace(/--+/g, "-")
-    .slice(0, 50);
 }
 
 // ─── Tasks ────────────────────────────────────────────────────
@@ -284,8 +276,8 @@ export async function getActiveSprint(): Promise<Sprint | null> {
 export async function createSprint(
   data: Omit<Sprint, "id" | "tasks">
 ): Promise<Sprint> {
-  const count = await db.sprint.count();
-  const id    = `sprint-${String(count + 1).padStart(2, "0")}`;
+  const existing = await db.sprint.findMany({ select: { id: true } });
+  const id       = nextSprintId(existing.map(s => s.id));
   const row   = await db.sprint.create({
     data: {
       id,
@@ -329,7 +321,11 @@ export async function getEpics(): Promise<Epic[]> {
 export async function createEpic(
   data: Omit<Epic, "id">
 ): Promise<Epic> {
-  const id  = slugify(data.title);
+  const existing = await db.epic.findMany({
+    where:  { id: { startsWith: epicIdBase(data.title) } },
+    select: { id: true },
+  });
+  const id  = uniqueEpicId(data.title, existing.map(e => e.id));
   const row = await db.epic.create({
     data: {
       id,
