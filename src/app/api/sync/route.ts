@@ -12,6 +12,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { safeEqual } from "@/lib/safe-equal";
+import { errorResponse, invalid } from "@/lib/api";
+import { findUnknownSyncRefs, parseSyncPayload } from "@/lib/validation";
 
 function authorized(req: NextRequest): boolean {
   const key = process.env.SYNC_API_KEY;
@@ -24,102 +26,57 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  let body: any;
+  let body: unknown;
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
-  const results: Record<string, number> = { tasks: 0, sprints: 0, epics: 0 };
+  const parsed = parseSyncPayload(body);
+  if (!parsed.ok) return invalid(parsed.errors);
+  const { epics, sprints, tasks, skipped } = parsed.value;
 
-  // ── Epics first (tasks reference them) ──
-  if (Array.isArray(body.epics)) {
-    for (const e of body.epics) {
-      if (!e.id || !e.title) continue;
-      await db.epic.upsert({
-        where:  { id: e.id },
-        update: {
-          title:       e.title,
-          description: e.description ?? "",
-          color:       e.color  ?? "#888",
-          status:      e.status ?? "active",
-        },
-        create: {
-          id:          e.id,
-          title:       e.title,
-          description: e.description ?? "",
-          color:       e.color  ?? "#888",
-          status:      e.status ?? "active",
-        },
-      });
-      results.epics++;
-    }
+  try {
+    // All-or-nothing: one bad record must not leave the vault half-synced.
+    const synced = await db.$transaction(async tx => {
+      // Tasks may only reference epics/sprints that exist or arrive with this payload.
+      const [dbEpics, dbSprints] = await Promise.all([
+        tx.epic.findMany({ select: { id: true } }),
+        tx.sprint.findMany({ select: { id: true } }),
+      ]);
+      const refErrors = findUnknownSyncRefs(
+        tasks,
+        [...dbEpics.map(e => e.id), ...epics.map(e => e.id)],
+        [...dbSprints.map(s => s.id), ...sprints.map(s => s.id)],
+      );
+      if (refErrors.length) throw new SyncRefError(refErrors);
+
+      // Epics and sprints first (tasks reference them)
+      for (const { id, ...data } of epics) {
+        await tx.epic.upsert({ where: { id }, update: data, create: { id, ...data } });
+      }
+      for (const { id, ...data } of sprints) {
+        await tx.sprint.upsert({ where: { id }, update: data, create: { id, ...data } });
+      }
+      for (const { id, epic, sprint, ...rest } of tasks) {
+        const data = { ...rest, epicId: epic, sprintId: sprint };
+        await tx.task.upsert({ where: { id }, update: data, create: { id, ...data } });
+      }
+      return { tasks: tasks.length, sprints: sprints.length, epics: epics.length };
+    }, { timeout: 30_000 });
+
+    return NextResponse.json({ ok: true, synced, skipped });
+  } catch (err) {
+    if (err instanceof SyncRefError) return invalid(err.errors);
+    return errorResponse(err);
   }
+}
 
-  // ── Sprints ──
-  if (Array.isArray(body.sprints)) {
-    for (const s of body.sprints) {
-      if (!s.id || !s.title) continue;
-      await db.sprint.upsert({
-        where:  { id: s.id },
-        update: {
-          title:     s.title,
-          goal:      s.goal      ?? "",
-          startDate: s.startDate ?? "",
-          endDate:   s.endDate   ?? "",
-          status:    s.status    ?? "planned",
-        },
-        create: {
-          id:        s.id,
-          title:     s.title,
-          goal:      s.goal      ?? "",
-          startDate: s.startDate ?? "",
-          endDate:   s.endDate   ?? "",
-          status:    s.status    ?? "planned",
-        },
-      });
-      results.sprints++;
-    }
+class SyncRefError extends Error {
+  constructor(readonly errors: string[]) {
+    super("Unknown references in sync payload");
   }
-
-  // ── Tasks ──
-  if (Array.isArray(body.tasks)) {
-    for (const t of body.tasks) {
-      if (!t.id || !t.title) continue;
-      await db.task.upsert({
-        where:  { id: t.id },
-        update: {
-          title:    t.title,
-          status:   t.status   ?? "backlog",
-          priority: t.priority ?? "medium",
-          epicId:   t.epic     ?? null,
-          sprintId: t.sprint   ?? null,
-          assignee: t.assignee ?? null,
-          tags:     Array.isArray(t.tags) ? t.tags : [],
-          estimate: t.estimate ?? null,
-          due:      t.due      ?? null,
-          body:     t.body     ?? "",
-        },
-        create: {
-          id:       t.id,
-          title:    t.title,
-          status:   t.status   ?? "backlog",
-          priority: t.priority ?? "medium",
-          epicId:   t.epic     ?? null,
-          sprintId: t.sprint   ?? null,
-          assignee: t.assignee ?? null,
-          tags:     Array.isArray(t.tags) ? t.tags : [],
-          estimate: t.estimate ?? null,
-          due:      t.due      ?? null,
-          body:     t.body     ?? "",
-        },
-      });
-      results.tasks++;
-    }
-  }
-
-  return NextResponse.json({ ok: true, synced: results });
 }
 
 export async function GET(req: NextRequest) {
