@@ -62,11 +62,12 @@ function TaskDetailModal({
       status:   fd.get("status"),
       priority: fd.get("priority"),
       body:     fd.get("body") ?? "",
-      epic:     fd.get("epic")     || undefined,
-      sprint:   fd.get("sprint")   || undefined,
-      assignee: fd.get("assignee") || undefined,
-      due:      fd.get("due")      || undefined,
-      estimate: fd.get("estimate") ? Number(fd.get("estimate")) : undefined,
+      // null (not undefined) so the server clears fields the user emptied
+      epic:     fd.get("epic")     || null,
+      sprint:   fd.get("sprint")   || null,
+      assignee: fd.get("assignee") || null,
+      due:      fd.get("due")      || null,
+      estimate: fd.get("estimate") ? Number(fd.get("estimate")) : null,
     };
 
     const res = await fetch(`/api/tasks/${taskId}`, {

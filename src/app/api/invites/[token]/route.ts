@@ -5,7 +5,10 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { Prisma } from "@prisma/client";
 import { hashPassword, requireAdmin } from "@/lib/auth-helpers";
+
+class InviteAlreadyUsedError extends Error {}
 
 export async function GET(
   _req: NextRequest,
@@ -47,12 +50,27 @@ export async function POST(
 
   const { salt, hash } = hashPassword(password);
 
-  const [user] = await db.$transaction([
-    db.user.create({ data: { username, passwordHash: hash, passwordSalt: salt } }),
-    db.invite.update({ where: { token }, data: { usedAt: new Date() } }),
-  ]);
-
-  return NextResponse.json({ id: user.id, username: user.username }, { status: 201 });
+  // Consume the invite atomically: only one concurrent request can flip
+  // usedAt from null, so a token cannot be used to register two accounts.
+  try {
+    const user = await db.$transaction(async tx => {
+      const consumed = await tx.invite.updateMany({
+        where: { token, usedAt: null, expiresAt: { gt: new Date() } },
+        data:  { usedAt: new Date() },
+      });
+      if (consumed.count !== 1) throw new InviteAlreadyUsedError();
+      return tx.user.create({ data: { username, passwordHash: hash, passwordSalt: salt } });
+    });
+    return NextResponse.json({ id: user.id, username: user.username }, { status: 201 });
+  } catch (err) {
+    if (err instanceof InviteAlreadyUsedError) {
+      return NextResponse.json({ error: "Invalid or expired invite" }, { status: 410 });
+    }
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+      return NextResponse.json({ error: "Username already taken" }, { status: 409 });
+    }
+    throw err;
+  }
 }
 
 export async function DELETE(

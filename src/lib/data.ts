@@ -4,6 +4,7 @@
  */
 
 import { db } from "./db";
+import { epicIdBase, nextSprintId, uniqueEpicId } from "./ids";
 
 // ─── Types ────────────────────────────────────────────────────
 
@@ -115,15 +116,6 @@ export function toEpic(row: any): Epic {
   };
 }
 
-export function slugify(str: string): string {
-  return str
-    .toLowerCase()
-    .replace(/\s+/g, "-")
-    .replace(/[^a-z0-9\-äöüß]/g, "")
-    .replace(/--+/g, "-")
-    .slice(0, 50);
-}
-
 // ─── Tasks ────────────────────────────────────────────────────
 
 export async function getTasks(): Promise<Task[]> {
@@ -160,9 +152,23 @@ export async function createTask(
   return toTask(row);
 }
 
+/** Optional task fields that can be cleared by sending `null`. */
+type ClearableTaskField = "epic" | "sprint" | "assignee" | "estimate" | "due";
+
+/**
+ * Patch shape for updateTask. `undefined` (or a missing key) leaves a field
+ * unchanged; `null` clears a clearable field. Note that JSON.stringify drops
+ * `undefined`, so clients must send `null` to unset a field.
+ */
+export type TaskPatch = Partial<
+  Omit<Task, "id" | "created" | ClearableTaskField> & {
+    [K in ClearableTaskField]: Task[K] | null;
+  }
+>;
+
 export async function updateTask(
   id: string,
-  patch: Partial<Omit<Task, "id" | "created">>
+  patch: TaskPatch
 ): Promise<Task> {
   const row = await db.task.update({
     where: { id },
@@ -270,8 +276,8 @@ export async function getActiveSprint(): Promise<Sprint | null> {
 export async function createSprint(
   data: Omit<Sprint, "id" | "tasks">
 ): Promise<Sprint> {
-  const count = await db.sprint.count();
-  const id    = `sprint-${String(count + 1).padStart(2, "0")}`;
+  const existing = await db.sprint.findMany({ select: { id: true } });
+  const id       = nextSprintId(existing.map(s => s.id));
   const row   = await db.sprint.create({
     data: {
       id,
@@ -315,7 +321,11 @@ export async function getEpics(): Promise<Epic[]> {
 export async function createEpic(
   data: Omit<Epic, "id">
 ): Promise<Epic> {
-  const id  = slugify(data.title);
+  const existing = await db.epic.findMany({
+    where:  { id: { startsWith: epicIdBase(data.title) } },
+    select: { id: true },
+  });
+  const id  = uniqueEpicId(data.title, existing.map(e => e.id));
   const row = await db.epic.create({
     data: {
       id,

@@ -80,11 +80,13 @@ export default function TaskDetailModal({
       status:   fd.get("status"),
       priority: fd.get("priority"),
       body:     fd.get("body") ?? "",
-      epic:     fd.get("epic")     || undefined,
-      sprint:   selectedSprint     || undefined,
-      assignee: fd.get("assignee") || undefined,
-      due:      dueValue           || undefined,
-      estimate: fd.get("estimate") ? Number(fd.get("estimate")) : undefined,
+      // null (not undefined) so the server clears fields the user emptied;
+      // undefined keys are dropped by JSON.stringify and would be ignored.
+      epic:     fd.get("epic")     || null,
+      sprint:   selectedSprint     || null,
+      assignee: fd.get("assignee") || null,
+      due:      dueValue           || null,
+      estimate: fd.get("estimate") ? Number(fd.get("estimate")) : null,
     };
 
     const res = await fetch(`/api/tasks/${taskId}`, {
