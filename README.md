@@ -13,6 +13,7 @@ Schlankes, selbst gehostetes Sprint-Board für kleine Teams – mit Zwei-Wege-Sy
 - **Sprint-Auswertung** (siehe [unten](#sprint-auswertung)): Verlauf je Task, Sprint-Bericht beim Abschluss, Velocity und Planungshinweis
 - Aufgaben mit Priorität, Assignee, Story Points, Fälligkeitsdatum, Tags und Markdown-Text
 - **Kommentare** mit Benachrichtigungen an Assignee und Ersteller
+  - **@Mentions**: `@username` benachrichtigt die erwähnte Person (nur existierende Usernamen, auch mit Leerzeichen; längster Treffer gewinnt, E-Mail-Adressen zählen nicht). Im Task-Dialog schlägt `@` passende Namen vor (↑/↓, Enter/Tab, Esc); Erwähnungen werden hervorgehoben. Logik in `src/lib/mentions.ts`.
 - **Benachrichtigung bei Zuweisung** einer Aufgabe (außer bei Selbstzuweisung)
 - **Command Palette** (`Ctrl/Cmd + K`)
 - **Benutzerverwaltung**: erster User wird Admin (`/setup`), weitere per Einladungslink; Rollen `admin`/`member`, Zusatzrecht `canDelete`; Rechteänderungen und Löschungen wirken sofort (Rolle wird bei jeder Session-Prüfung aus der DB gelesen)
