@@ -281,6 +281,29 @@ describe("setup", () => {
     const res = await setupRoute.POST(req("POST", { username: "ada", password: "secret1" }));
     expect(res.status).toBe(201);
     expect(db.user.create.mock.calls[0][0].data.role).toBe("admin");
+    // Check + insert run in one serializable transaction.
+    expect(db.$transaction.mock.calls[0][1]).toEqual({ isolationLevel: "Serializable" });
+  });
+
+  it("re-checks inside the transaction: a user created meanwhile closes setup", async () => {
+    db.user.count.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
+    const res = await setupRoute.POST(req("POST", { username: "ada", password: "secret1" }));
+    expect(res.status).toBe(403);
+    expect(db.user.create).not.toHaveBeenCalled();
+  });
+
+  it("a parallel setup aborted by Postgres (P2034) → 403, not 500", async () => {
+    db.user.count.mockResolvedValue(0);
+    db.user.create.mockRejectedValue(prismaError("P2034"));
+    const res = await setupRoute.POST(req("POST", { username: "ada", password: "secret1" }));
+    expect(res.status).toBe(403);
+  });
+
+  it("validates the body before touching the transaction", async () => {
+    db.user.count.mockResolvedValue(0);
+    expect((await setupRoute.POST(req("POST", { username: "a", password: "x" }))).status).toBe(400);
+    expect((await setupRoute.POST(req("POST", "{bad"))).status).toBe(400);
+    expect(db.$transaction).not.toHaveBeenCalled();
   });
 });
 
