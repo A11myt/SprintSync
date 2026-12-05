@@ -11,6 +11,7 @@ import { creationEvent, diffTask, snapshotFromRow, type TaskEventView } from "./
 import { computeBurndown, sprintDays, type Burndown } from "./burndown";
 import { buildSprintReport, parseSprintReport, type SprintReport } from "./sprint-report";
 import { restorePlacement } from "./archive";
+import { detachFromDeletedSprint, sprintDeleteBlocker } from "./sprint-delete";
 
 // ─── Types ────────────────────────────────────────────────────
 
@@ -471,6 +472,42 @@ export async function getSprint(id: string): Promise<Sprint | null> {
     include: { tasks: { where: { archived: false }, select: { id: true } } },
   });
   return row ? toSprint(row) : null;
+}
+
+export type DeleteSprintResult =
+  | { ok: true; movedTasks: number }
+  | { ok: false; reason: "not-found" }
+  | { ok: false; reason: "blocked"; message: string };
+
+/**
+ * Deletes a planned sprint (see sprintDeleteBlocker). Its tasks leave the
+ * sprint first – open ones go back to the backlog, each change is logged.
+ * Runs in one transaction so a sprint is never half-deleted.
+ */
+export async function deleteSprint(id: string, actor: string | null = null): Promise<DeleteSprintResult> {
+  return db.$transaction(async tx => {
+    const sprint = await tx.sprint.findUnique({ where: { id }, select: { status: true } });
+    if (!sprint) return { ok: false, reason: "not-found" } as const;
+    const blocker = sprintDeleteBlocker(sprint.status);
+    if (blocker) return { ok: false, reason: "blocked", message: blocker } as const;
+
+    const tasks = await tx.task.findMany({ where: { sprintId: id } });
+    let movedTasks = 0;
+    for (const before of tasks) {
+      const move  = detachFromDeletedSprint(before);
+      const after = await tx.task.update({
+        where: { id: before.id },
+        data:  { sprintId: null, ...(move.status !== undefined && { status: move.status }) },
+      });
+      if (!before.archived) {
+        movedTasks++;
+        await logChanges(tx, before.id, before, after, actor);
+      }
+    }
+    await tx.sprintReport.deleteMany({ where: { sprintId: id } });
+    await tx.sprint.delete({ where: { id } });
+    return { ok: true, movedTasks } as const;
+  });
 }
 
 // ─── Sprint reports ───────────────────────────────────────────

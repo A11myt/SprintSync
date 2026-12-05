@@ -6,6 +6,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getTask, updateTask, deleteTask, notifyAssignee } from "@/lib/data";
 import { auth } from "@/auth";
+import { canDelete } from "@/lib/permissions";
 import { errorResponse, invalid } from "@/lib/api";
 import { parseTaskPatch } from "@/lib/validation";
 
@@ -59,11 +60,7 @@ export async function DELETE(
     const session = await auth();
     if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-    const canDelete =
-      session.user.role === "admin" ||
-      session.user.permissions?.includes("canDelete");
-
-    if (!canDelete) {
+    if (!canDelete(session.user)) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
