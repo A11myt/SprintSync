@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { formatTagInput, parseTagInput } from "@/lib/tags";
 import { groupActivity, type TaskEventView } from "@/lib/activity";
+import { applyMention, mentionQueryAt, splitMentions, suggestMentions, type MentionQuery } from "@/lib/mentions";
 import { useSession } from "next-auth/react";
 import type { Task, Sprint, Epic, Comment } from "@/lib/data";
 
@@ -40,6 +41,30 @@ export default function TaskDetailModal({
   const [commentBody, setCommentBody] = useState("");
   const [commenting, setCommenting]   = useState(false);
   const commentInputRef = useRef<HTMLTextAreaElement>(null);
+  const [mention, setMention]             = useState<MentionQuery | null>(null);
+  const [mentionIndex, setMentionIndex]   = useState(0);
+  const suggestions = useMemo(
+    () => (mention ? suggestMentions(mention.query, users, session?.user?.name ?? undefined) : []),
+    [mention, users, session?.user?.name],
+  );
+
+  const updateMention = (el: HTMLTextAreaElement) => {
+    const q = el.selectionStart === el.selectionEnd ? mentionQueryAt(el.value, el.selectionStart) : null;
+    setMention(q);
+    setMentionIndex(0);
+  };
+
+  const pickMention = (username: string) => {
+    const el = commentInputRef.current;
+    if (!el || !mention) return;
+    const next = applyMention(commentBody, el.selectionStart, mention, username);
+    setCommentBody(next.text);
+    setMention(null);
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(next.caret, next.caret);
+    });
+  };
 
   const [events, setEvents]           = useState<TaskEventView[] | null>(null);
   const [showHistory, setShowHistory] = useState(false);
@@ -84,6 +109,7 @@ export default function TaskDetailModal({
       const comment = await res.json();
       setComments(prev => [...prev, comment]);
       setCommentBody("");
+      setMention(null);
     }
   };
 
@@ -211,21 +237,77 @@ export default function TaskDetailModal({
                       {new Date(c.created).toLocaleString()}
                     </span>
                   </div>
-                  <p className="text-xs text-muted leading-relaxed whitespace-pre-wrap">{c.body}</p>
+                  <p className="text-xs text-muted leading-relaxed whitespace-pre-wrap">
+                    {splitMentions(c.body, users).map((seg, i) => seg.mention ? (
+                      <span key={i} className="font-medium text-accent">{seg.text}</span>
+                    ) : seg.text)}
+                  </p>
                 </div>
               ))}
               <form onSubmit={handleAddComment} className="flex flex-col gap-1.5 mt-1">
-                <textarea
-                  ref={commentInputRef}
-                  value={commentBody}
-                  onChange={e => setCommentBody(e.target.value)}
-                  onKeyDown={e => {
-                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) handleAddComment(e);
-                  }}
-                  rows={2}
-                  placeholder="Add a comment…"
-                  className="field-input resize-none text-xs"
-                />
+                <div className="relative">
+                  <textarea
+                    ref={commentInputRef}
+                    value={commentBody}
+                    onChange={e => { setCommentBody(e.target.value); updateMention(e.target); }}
+                    onClick={e => updateMention(e.currentTarget)}
+                    onBlur={() => setMention(null)}
+                    onKeyDown={e => {
+                      if (suggestions.length > 0) {
+                        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                          e.preventDefault();
+                          const step = e.key === "ArrowDown" ? 1 : -1;
+                          setMentionIndex(i => (i + step + suggestions.length) % suggestions.length);
+                          return;
+                        }
+                        if ((e.key === "Enter" || e.key === "Tab") && !e.metaKey && !e.ctrlKey) {
+                          e.preventDefault();
+                          pickMention(suggestions[Math.min(mentionIndex, suggestions.length - 1)]);
+                          return;
+                        }
+                        if (e.key === "Escape") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setMention(null);
+                          return;
+                        }
+                      }
+                      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) handleAddComment(e);
+                    }}
+                    onKeyUp={e => {
+                      if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Home" || e.key === "End") {
+                        updateMention(e.currentTarget);
+                      }
+                    }}
+                    rows={2}
+                    placeholder="Add a comment… (@ to mention)"
+                    aria-autocomplete="list"
+                    aria-expanded={suggestions.length > 0}
+                    aria-controls="mention-suggestions"
+                    className="field-input resize-none text-xs w-full"
+                  />
+                  {suggestions.length > 0 && (
+                    <ul
+                      id="mention-suggestions"
+                      role="listbox"
+                      className="absolute left-0 bottom-full mb-1 z-10 min-w-[10rem] max-w-full rounded border border-secondary bg-surface shadow-lg py-1 text-xs"
+                    >
+                      {suggestions.map((u, i) => (
+                        <li
+                          key={u}
+                          role="option"
+                          aria-selected={i === mentionIndex}
+                          // mousedown (not click) so the textarea keeps focus
+                          onMouseDown={e => { e.preventDefault(); pickMention(u); }}
+                          onMouseEnter={() => setMentionIndex(i)}
+                          className={`px-2 py-1 cursor-pointer truncate ${i === mentionIndex ? "bg-secondary text-ink" : "text-muted"}`}
+                        >
+                          @{u}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
                 <div className="flex items-center gap-2">
                   <button
                     type="submit"
