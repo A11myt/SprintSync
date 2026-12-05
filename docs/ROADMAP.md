@@ -6,7 +6,7 @@ Stand: 2026-12-05. Priorität: **P1** = bald, **P2** = mittelfristig, **P3** = I
 
 | Prio | Punkt | Warum |
 |------|-------|-------|
-| P1 | Test-DB + Integrationstests der API-Routen (Postgres in Docker oder `pg-mem`) | Verdrahtung (Session, Rechte, Validierung, Fehler-Mapping) ist jetzt mit gemockter Datenschicht getestet; die Prisma-Queries in `data.ts` selbst weiterhin nicht |
+| P1 | Test-DB + Integrationstests der API-Routen (Postgres in Docker oder `pg-mem`) | Verdrahtung (Session, Rechte, Validierung, Fehler-Mapping) aller API-Routen außer NextAuth ist mit gemockter Daten-/DB-Schicht getestet; die Prisma-Queries selbst (`data.ts`, Admin-Guard-Transaktion, Sync-Upserts) weiterhin nicht |
 | P1 | CI (GitHub Actions): typecheck, test, build | Schutz vor Regressionen bei PRs |
 | P3 | Login-Limit persistent/geteilt (DB oder Redis), falls mehrere Instanzen laufen | Aktuell In-Memory pro Prozess |
 | P3 | Middleware (Edge) prüft nur die Signatur des JWT; Seiten/APIs prüfen die DB. Falls nötig: kurzer In-Memory-Cache für den User-Lookup, wenn die zusätzliche Query pro `auth()` messbar wird | Ein indizierter Lookup pro Request ist für kleine Teams unkritisch |
@@ -19,14 +19,16 @@ Stand: 2026-12-05. Priorität: **P1** = bald, **P2** = mittelfristig, **P3** = I
 | P2 | Eigener Notification-Typ (`kind`: comment/assignment) statt Wiederverwendung der Kommentar-Felder – braucht Migration |
 | P3 | Archiv: Detailansicht/Verlauf archivierter Tasks, Paginierung (aktuell die neuesten 500), echtes `archivedAt` statt `updatedAt` |
 | P3 | Obsidian-Sync: Verhalten bei Upsert eines archivierten Tasks klären/dokumentieren |
-| P3 | Verdrahtungstests auch für Sync-, Epic-, User- und Invite-Routen (Muster: `src/app/api/__tests__/routes.test.ts`; Kommentare/Notifications sind abgedeckt) |
 | P3 | Mentions: Hervorhebung auch auf der Notifications-Seite; Notification-Text „mentioned you“ statt Kommentartext (hängt am `kind`-Punkt oben) |
 | P3 | Velocity-Hinweis auch im Backlog beim Zuweisen an einen Sprint; Velocity nach Anzahl Tasks für Teams ohne Story Points |
 | P3 | Aufbewahrung des Aktivitätsprotokolls (aktuell unbegrenzt) |
+| P3 | Epics löschen mit Recht `canDelete` statt nur Admin (wie Sprints/Archiv) – Produktentscheidung, siehe TODO-Jason |
+| P3 | `/api/setup` gegen gleichzeitige Erst-Registrierung absichern (zwei parallele Requests könnten zwei Admins anlegen; serialisierbare Transaktion wie beim Admin-Guard) |
 | P3 | Obsidian-Plugin im selben Repo/Monorepo dokumentieren und versionieren |
 
 ## Erledigt
 
+- 2026-12-05: Board-Settings validiert (nur bekannte Boolean-Schalter, sonst 400); Epic löschen klappt trotz archivierter Tasks (vorher FK-Fehler); Verdrahtungstests für Epic-, User-, Invite-, Setup-, Settings- und Sync-Routen (`admin-routes.test.ts`)
 - 2026-12-05: @Mentions in Kommentaren (Benachrichtigung, Hervorhebung, Autocomplete im Task-Dialog); Kommentar auf fehlenden/archivierten Task → 404; Verdrahtungstests für Kommentar- und Notification-Routen
 - 2026-12-05: Geplante Sprints löschen (Tasks zurück ins Backlog), Rechteprüfung `canDelete` zentral in `src/lib/permissions.ts`
 - 2026-12-05: Verdrahtungstests für Task-, Archiv- und Sprint-Routen ohne DB (gemockte Session/Datenschicht)
