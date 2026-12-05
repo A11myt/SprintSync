@@ -20,14 +20,15 @@ Stand: 2026-12-05. Priorität: **P1** = bald, **P2** = mittelfristig, **P3** = I
 | P3 | Archiv: Detailansicht/Verlauf archivierter Tasks, Paginierung (aktuell die neuesten 500), echtes `archivedAt` statt `updatedAt` |
 | P3 | Obsidian-Sync: Verhalten bei Upsert eines archivierten Tasks klären/dokumentieren |
 | P3 | Mentions: Hervorhebung auch auf der Notifications-Seite; Notification-Text „mentioned you“ statt Kommentartext (hängt am `kind`-Punkt oben) |
-| P3 | Velocity-Hinweis auch im Backlog beim Zuweisen an einen Sprint; Velocity nach Anzahl Tasks für Teams ohne Story Points |
+| P3 | Velocity nach Anzahl Tasks für Teams ohne Story Points |
+| P3 | Backlog: Mehrfachauswahl (mehrere Tasks auf einmal einplanen), Drag & Drop in einen Sprint |
 | P3 | Aufbewahrung des Aktivitätsprotokolls (aktuell unbegrenzt) |
 | P3 | Epics löschen mit Recht `canDelete` statt nur Admin (wie Sprints/Archiv) – Produktentscheidung, siehe TODO-Jason |
-| P3 | `/api/setup` gegen gleichzeitige Erst-Registrierung absichern (zwei parallele Requests könnten zwei Admins anlegen; serialisierbare Transaktion wie beim Admin-Guard) |
 | P3 | Obsidian-Plugin im selben Repo/Monorepo dokumentieren und versionieren |
 
 ## Erledigt
 
+- 2026-12-05: Sprint-Planung im Backlog (Sprint-Spalte mit Schnellzuweisung, Sprint-Filter, Velocity-Planungshinweis; reine Logik in `src/lib/backlog-plan.ts`); `/api/setup` legt auch bei parallelen Requests nur einen Admin an (serialisierbare Transaktion)
 - 2026-12-05: Board-Settings validiert (nur bekannte Boolean-Schalter, sonst 400); Epic löschen klappt trotz archivierter Tasks (vorher FK-Fehler); Verdrahtungstests für Epic-, User-, Invite-, Setup-, Settings- und Sync-Routen (`admin-routes.test.ts`)
 - 2026-12-05: @Mentions in Kommentaren (Benachrichtigung, Hervorhebung, Autocomplete im Task-Dialog); Kommentar auf fehlenden/archivierten Task → 404; Verdrahtungstests für Kommentar- und Notification-Routen
 - 2026-12-05: Geplante Sprints löschen (Tasks zurück ins Backlog), Rechteprüfung `canDelete` zentral in `src/lib/permissions.ts`
