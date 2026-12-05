@@ -17,8 +17,8 @@ Stand: 2026-12-04. Priorität: **P1** = bald, **P2** = mittelfristig, **P3** = I
 | Prio | Punkt |
 |------|-------|
 | P2 | Eigener Notification-Typ (`kind`: comment/assignment) statt Wiederverwendung der Kommentar-Felder – braucht Migration |
-| P2 | Tags schon beim Anlegen eines Tasks setzen (aktuell nur im Bearbeiten-Dialog) und als Chips auf Board-Karten anzeigen |
-| P2 | Archiv-Ansicht: archivierte/erledigte Tasks wiederherstellen |
+| P3 | Archiv: Detailansicht/Verlauf archivierter Tasks, Paginierung (aktuell die neuesten 500), echtes `archivedAt` statt `updatedAt` |
+| P3 | Obsidian-Sync: Verhalten bei Upsert eines archivierten Tasks klären/dokumentieren |
 | P3 | @Mentions in Kommentaren |
 | P3 | Velocity-Hinweis auch im Backlog beim Zuweisen an einen Sprint; Velocity nach Anzahl Tasks für Teams ohne Story Points |
 | P3 | Aufbewahrung des Aktivitätsprotokolls (aktuell unbegrenzt) |
@@ -27,6 +27,8 @@ Stand: 2026-12-04. Priorität: **P1** = bald, **P2** = mittelfristig, **P3** = I
 
 ## Erledigt
 
+- 2026-12-05: Archiv-Ansicht `/archive` mit Suche und Wiederherstellen (`POST /api/tasks/[id]/restore`, Regel in `src/lib/archive.ts`)
+- 2026-12-05: Tags beim Anlegen setzen; Tag-Chips auf Board-Karten und Backlog-Zeilen (Klick filtert); neuer Task auf dem Board landet im gewählten Sprint
 - 2026-12-04: Sprint-Auswertung: Aktivitätsprotokoll (`TaskEvent`), Verlauf im Task-Dialog, Burndown im Dashboard, Sprint-Bericht beim Abschluss (auch per Sync), Velocity + Planungshinweis
 
 - 2026-12-04: Rolle/Rechte werden bei jeder Session-Prüfung aus der DB nachgeladen; gelöschte User sind sofort abgemeldet

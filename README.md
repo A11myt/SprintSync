@@ -6,8 +6,9 @@ Schlankes, selbst gehostetes Sprint-Board für kleine Teams – mit Zwei-Wege-Sy
 
 - **Dashboard** mit aktivem Sprint, Fortschritt, **Burndown** (Story Points pro Tag + Ideallinie) und eigenen Aufgaben
 - **Board** (Kanban: backlog → todo → in-progress → review → done)
-- **Filter** in Board und Backlog nach Epic, Priorität und Tag (merkt sich die letzte Auswahl)
+- **Filter** in Board und Backlog nach Epic, Priorität und Tag (merkt sich die letzte Auswahl); Tags erscheinen als Chips auf Karten/Zeilen, Klick auf einen Chip filtert danach
 - **Backlog**, **Sprints** (planen, aktivieren, abschließen) und **Epics**
+- **Archiv** (`/archive`): archivierte Tasks durchsuchen und wiederherstellen (Recht wie Archivieren: Admin oder `canDelete`). Tasks eines geschlossenen Sprints kommen dabei ohne Sprint in den Backlog.
 - **Sprint-Auswertung** (siehe [unten](#sprint-auswertung)): Verlauf je Task, Sprint-Bericht beim Abschluss, Velocity und Planungshinweis
 - Aufgaben mit Priorität, Assignee, Story Points, Fälligkeitsdatum, Tags und Markdown-Text
 - **Kommentare** mit Benachrichtigungen an Assignee und Ersteller
@@ -103,6 +104,7 @@ src/app/           Seiten und API-Routen (App Router)
 src/components/    Client-Komponenten der einzelnen Ansichten
 src/lib/data.ts    Datenzugriff (Prisma) + Typen
 src/lib/ids.ts     Reine ID-Helfer (getestet)
+src/lib/tags.ts, archive.ts  Tag-Parsing/-Anzeige, Archiv-Suche und Wiederherstellen-Regel (rein, getestet)
 src/lib/validation.ts  Payload-Validierung (getestet)
 src/lib/activity.ts    Aktivitätsprotokoll: Diff und Anzeige (getestet)
 src/lib/burndown.ts, sprint-report.ts, velocity.ts  Sprint-Auswertung (rein, getestet)
