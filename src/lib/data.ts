@@ -12,6 +12,7 @@ import { computeBurndown, sprintDays, type Burndown } from "./burndown";
 import { buildSprintReport, parseSprintReport, type SprintReport } from "./sprint-report";
 import { restorePlacement } from "./archive";
 import { detachFromDeletedSprint, sprintDeleteBlocker } from "./sprint-delete";
+import { storedBoardSettings } from "./validation";
 
 // ─── Types ────────────────────────────────────────────────────
 
@@ -611,8 +612,30 @@ export async function updateEpic(
   return toEpic(row);
 }
 
-export async function deleteEpic(id: string): Promise<void> {
-  await db.epic.delete({ where: { id } });
+export type DeleteEpicResult =
+  | { ok: true; detachedArchived: number }
+  | { ok: false; reason: "not-found" }
+  | { ok: false; reason: "in-use"; openTasks: number };
+
+/**
+ * Deletes an epic that no active task uses any more. Archived tasks would
+ * otherwise block the delete via the foreign key (previously a confusing
+ * 400 "Referenced record does not exist"); they lose the epic reference,
+ * like archived tasks of a deleted sprint lose theirs.
+ */
+export async function deleteEpic(id: string): Promise<DeleteEpicResult> {
+  return db.$transaction(async tx => {
+    const epic = await tx.epic.findUnique({ where: { id }, select: { id: true } });
+    if (!epic) return { ok: false, reason: "not-found" } as const;
+    const openTasks = await tx.task.count({ where: { epicId: id, archived: false } });
+    if (openTasks > 0) return { ok: false, reason: "in-use", openTasks } as const;
+    const { count } = await tx.task.updateMany({
+      where: { epicId: id, archived: true },
+      data:  { epicId: null },
+    });
+    await tx.epic.delete({ where: { id } });
+    return { ok: true, detachedArchived: count } as const;
+  });
 }
 
 // ─── Board Settings ───────────────────────────────────────────
@@ -632,7 +655,7 @@ export async function getBoardSettings(): Promise<BoardSettings> {
   const row = await db.setting.findUnique({ where: { key: BOARD_SETTINGS_KEY } });
   if (!row) return { ...BOARD_SETTINGS_DEFAULT };
   try {
-    return { ...BOARD_SETTINGS_DEFAULT, ...JSON.parse(row.value) };
+    return { ...BOARD_SETTINGS_DEFAULT, ...storedBoardSettings(JSON.parse(row.value)) };
   } catch {
     return { ...BOARD_SETTINGS_DEFAULT };
   }

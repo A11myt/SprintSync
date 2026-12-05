@@ -8,7 +8,8 @@ Schlankes, selbst gehostetes Sprint-Board für kleine Teams – mit Zwei-Wege-Sy
 - **Board** (Kanban: backlog → todo → in-progress → review → done)
 - **Filter** in Board und Backlog nach Epic, Priorität und Tag (merkt sich die letzte Auswahl); Tags erscheinen als Chips auf Karten/Zeilen, Klick auf einen Chip filtert danach
 - **Backlog**, **Sprints** (planen, aktivieren, abschließen, geplante Sprints löschen) und **Epics**
-  - Löschen geht nur bei Status `planned` und mit Recht Admin oder `canDelete` (`DELETE /api/sprints/[id]`). Offene Tasks des Sprints kommen in den Backlog, erledigte behalten ihren Status. Aktive Sprints werden abgeschlossen, geschlossene bleiben wegen Bericht und Velocity erhalten.
+  - Epics löschen (nur Admin, `DELETE /api/epics/[id]`) geht, sobald kein aktiver Task mehr daran hängt (sonst `409`); archivierte Tasks verlieren dabei die Epic-Zuordnung.
+  - Sprints löschen geht nur bei Status `planned` und mit Recht Admin oder `canDelete` (`DELETE /api/sprints/[id]`). Offene Tasks des Sprints kommen in den Backlog, erledigte behalten ihren Status. Aktive Sprints werden abgeschlossen, geschlossene bleiben wegen Bericht und Velocity erhalten.
 - **Archiv** (`/archive`): archivierte Tasks durchsuchen und wiederherstellen (Recht wie Archivieren: Admin oder `canDelete`). Tasks eines geschlossenen Sprints kommen dabei ohne Sprint in den Backlog.
 - **Sprint-Auswertung** (siehe [unten](#sprint-auswertung)): Verlauf je Task, Sprint-Bericht beim Abschluss, Velocity und Planungshinweis
 - Aufgaben mit Priorität, Assignee, Story Points, Fälligkeitsdatum, Tags und Markdown-Text
@@ -85,7 +86,7 @@ geschlossen wurden, haben keinen Bericht und zählen nicht zur Velocity.
 
 ## Validierung
 
-Alle schreibenden Routen (Tasks, Sprints, Epics, Sync) prüfen Payloads serverseitig (`src/lib/validation.ts`) und antworten bei Fehlern mit `400 { error, errors }`.
+Alle schreibenden Routen (Tasks, Sprints, Epics, Sync, Board-Settings) prüfen Payloads serverseitig (`src/lib/validation.ts`) und antworten bei Fehlern mit `400 { error, errors }`.
 
 | Feld | Erlaubt |
 |------|---------|
@@ -96,6 +97,7 @@ Alle schreibenden Routen (Tasks, Sprints, Epics, Sync) prüfen Payloads serverse
 | Sprint `status` | `planned`, `active`, `closed` |
 | Epic `status` / `color` | `active`, `done` / Hex-Farbe `#rgb` oder `#rrggbb` |
 | `title` | Pflicht, max. 300 Zeichen |
+| Board-Settings `showStoryPoints`, `showComments` | `true`/`false`; andere Keys → 400 |
 
 Unerwartete Fehler werden serverseitig geloggt; Clients bekommen nur `Internal server error` statt interner Meldungen.
 
