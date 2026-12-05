@@ -1,10 +1,9 @@
 /**
  * GET  /api/tasks/[id]/comments  → List comments for a task
- * POST /api/tasks/[id]/comments  → Add a comment + notify assignee/creator
+ * POST /api/tasks/[id]/comments  → Add a comment + notify assignee, creator and @mentioned users
  */
 import { NextRequest, NextResponse } from "next/server";
-import { getComments, createComment, getTask } from "@/lib/data";
-import { db } from "@/lib/db";
+import { getComments, createComment, getTask, notifyCommentRecipients } from "@/lib/data";
 import { auth } from "@/auth";
 import { errorResponse } from "@/lib/api";
 
@@ -32,32 +31,20 @@ export async function POST(
     if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     const { id }   = await params;
-    const { body } = await req.json();
+    const { body } = (await req.json().catch(() => null)) ?? {};
     if (typeof body !== "string" || !body.trim()) {
       return NextResponse.json({ error: "Body required" }, { status: 400 });
     }
 
-    const author  = session.user.name!;
-    const comment = await createComment(id, author, body.trim());
-
-    // Notify assignee and creator (skip the commenter themselves)
+    // Check first: a comment on a missing task would otherwise fail on the
+    // foreign key and surface as a generic error.
     const task = await getTask(id);
-    if (task) {
-      const recipients = [...new Set([task.assignee, task.createdBy])]
-        .filter((u): u is string => !!u && u !== author);
+    if (!task) return NextResponse.json({ error: "Task not found" }, { status: 404 });
 
-      if (recipients.length > 0) {
-        await db.notification.createMany({
-          data: recipients.map(recipient => ({
-            recipient,
-            taskId:        task.id,
-            taskTitle:     task.title,
-            commentAuthor: author,
-            commentBody:   body.trim(),
-          })),
-        });
-      }
-    }
+    const author  = session.user.name!;
+    const text    = body.trim();
+    const comment = await createComment(id, author, text);
+    await notifyCommentRecipients(task, author, text);
 
     return NextResponse.json(comment, { status: 201 });
   } catch (err) {

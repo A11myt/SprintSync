@@ -6,7 +6,7 @@
 import type { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { epicIdBase, nextSprintId, uniqueEpicId } from "./ids";
-import { assignmentNotification } from "./notifications";
+import { assignmentNotification, commentNotifications } from "./notifications";
 import { creationEvent, diffTask, snapshotFromRow, type TaskEventView } from "./activity";
 import { computeBurndown, sprintDays, type Burndown } from "./burndown";
 import { buildSprintReport, parseSprintReport, type SprintReport } from "./sprint-report";
@@ -400,6 +400,19 @@ export async function notifyAssignee(task: Task, actor: string | undefined): Pro
   } catch (err) {
     // A failed notification must not fail the task change itself.
     console.error("notifyAssignee failed", err);
+  }
+}
+
+/**
+ * Notifies assignee, creator and @mentioned users about a new comment.
+ * Errors are logged, not thrown – the comment itself is already saved.
+ */
+export async function notifyCommentRecipients(task: Task, author: string, body: string): Promise<void> {
+  try {
+    const drafts = commentNotifications(task, author, body, await getUsers());
+    if (drafts.length > 0) await db.notification.createMany({ data: drafts });
+  } catch (err) {
+    console.error("notifyCommentRecipients failed", err);
   }
 }
 
