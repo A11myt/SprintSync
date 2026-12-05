@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collectTags, formatTagInput, matchesTag, normalizeTag, parseTagInput } from "../tags";
+import { collectTags, formatTagInput, matchesTag, normalizeTag, parseTagInput, splitVisibleTags } from "../tags";
 
 describe("normalizeTag", () => {
   it("trims and lowercases", () => {
@@ -59,5 +59,23 @@ describe("parseTagInput", () => {
     const tags = ["ui", "Backend"];
     expect(parseTagInput(formatTagInput(tags))).toEqual(tags);
     expect(formatTagInput(null)).toBe("");
+  });
+});
+
+describe("splitVisibleTags", () => {
+  it("shows up to max tags and counts the rest", () => {
+    expect(splitVisibleTags(["a", "b", "c", "d"], 2)).toEqual({ shown: ["a", "b"], hidden: 2 });
+  });
+  it("shows all tags when within the limit", () => {
+    expect(splitVisibleTags(["a", "b"], 3)).toEqual({ shown: ["a", "b"], hidden: 0 });
+  });
+  it("skips empty tags and handles missing lists", () => {
+    expect(splitVisibleTags([" ", "ui ", ""], 3)).toEqual({ shown: ["ui"], hidden: 0 });
+    expect(splitVisibleTags(null, 3)).toEqual({ shown: [], hidden: 0 });
+    expect(splitVisibleTags(undefined, 3)).toEqual({ shown: [], hidden: 0 });
+  });
+  it("treats a non-positive max as 'show none'", () => {
+    expect(splitVisibleTags(["a", "b"], 0)).toEqual({ shown: [], hidden: 2 });
+    expect(splitVisibleTags(["a"], -1)).toEqual({ shown: [], hidden: 1 });
   });
 });

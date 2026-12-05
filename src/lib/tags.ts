@@ -50,3 +50,17 @@ export function parseTagInput(input: string): string[] {
 export function formatTagInput(tags: readonly string[] | null | undefined): string {
   return (tags ?? []).join(", ");
 }
+
+/**
+ * Splits a task's tags for compact display (board cards, backlog rows):
+ * the first `max` tags are shown as chips, the rest is summarised as "+N".
+ * Empty/whitespace-only tags are skipped.
+ */
+export function splitVisibleTags(
+  tags: readonly string[] | null | undefined,
+  max: number,
+): { shown: string[]; hidden: number } {
+  const clean = (tags ?? []).map(t => t.trim()).filter(Boolean);
+  const limit = Math.max(0, Math.floor(max));
+  return { shown: clean.slice(0, limit), hidden: Math.max(0, clean.length - limit) };
+}

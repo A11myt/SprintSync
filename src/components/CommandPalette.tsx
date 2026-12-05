@@ -18,6 +18,7 @@ const NAV_SHORTCUTS: ResultItem[] = [
   { type: "nav", id: "nav-backlog", label: "Backlog", sub: "page", url: "/backlog" },
   { type: "nav", id: "nav-sprints", label: "Sprints", sub: "page", url: "/sprints" },
   { type: "nav", id: "nav-epics",   label: "Epics",   sub: "page", url: "/epics"   },
+  { type: "nav", id: "nav-archive", label: "Archive", sub: "page", url: "/archive" },
 ];
 
 const TYPE_ICON: Record<ResultItem["type"], string> = {

@@ -12,6 +12,7 @@ const nav = [
   { href: "/sprints", label: "Sprints",   icon: "⟳" },
   { href: "/epics",   label: "Epics",     icon: "◎" },
   { href: "/backlog", label: "Backlog",   icon: "≡" },
+  { href: "/archive", label: "Archive",   icon: "▤" },
 ];
 
 function navLinkClass(isActive: boolean) {

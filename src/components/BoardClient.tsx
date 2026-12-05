@@ -4,8 +4,9 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import type { Task, Sprint, Epic, BoardSettings } from "@/lib/data";
 import { setCookie } from "@/lib/cookies";
 import { usePersistentFilter } from "@/hooks/usePersistentFilter";
-import { collectTags, matchesTag, normalizeTag } from "@/lib/tags";
+import { collectTags, matchesTag, normalizeTag, parseTagInput } from "@/lib/tags";
 import TaskDetailModal from "@/components/TaskDetailModal";
+import TagChips from "@/components/TagChips";
 
 interface Props {
   initialTasks: Task[];
@@ -31,12 +32,16 @@ function TaskCard({
   onDragStart,
   onOpenDetail,
   showStoryPoints,
+  activeTag,
+  onTagSelect,
 }: {
   task: Task;
   epicMap: Record<string, Epic>;
   onDragStart: (id: string, status: Task["status"]) => void;
   onOpenDetail: (id: string) => void;
   showStoryPoints: boolean;
+  activeTag: string;
+  onTagSelect: (tag: string) => void;
 }) {
   const epic = task.epic ? epicMap[task.epic] : null;
 
@@ -69,6 +74,11 @@ function TaskCard({
           {task.body}
         </p>
       )}
+      {task.tags.length > 0 && (
+        <div className="mb-1.5">
+          <TagChips tags={task.tags} activeTag={activeTag} onSelect={onTagSelect} />
+        </div>
+      )}
       <div className="flex items-center gap-1.5 flex-wrap">
         <span className={`prio prio-${task.priority}`} />
         {showStoryPoints && task.estimate != null && (
@@ -100,12 +110,15 @@ function NewTaskModal({
   epics,
   users,
   defaultStatus,
+  sprintId,
   onClose,
   onCreated,
 }: {
   epics: Epic[];
   users: string[];
   defaultStatus: string;
+  /** Sprint currently shown on the board; new tasks join it so they stay visible. */
+  sprintId?: string;
   onClose: () => void;
   onCreated: (task: Task) => void;
 }) {
@@ -117,12 +130,16 @@ function NewTaskModal({
     const title = (fd.get("title") as string).trim();
     if (!title) { setError("Please enter a title"); return; }
 
+    const status = (fd.get("status") as string | null) ?? defaultStatus;
     const payload: Record<string, unknown> = {
       title,
-      status:   fd.get("status") ?? defaultStatus,
+      status,
       priority: fd.get("priority") ?? "medium",
-      tags:     [],
+      tags:     parseTagInput((fd.get("tags") as string | null) ?? ""),
     };
+    // "backlog" means "not planned into a sprint" (see sprint close), so only
+    // board statuses join the selected sprint.
+    if (sprintId && status !== "backlog") payload.sprint = sprintId;
     if (fd.get("epic"))     payload.epic     = fd.get("epic");
     if (fd.get("assignee")) payload.assignee = fd.get("assignee");
     if (fd.get("estimate")) payload.estimate = Number(fd.get("estimate"));
@@ -211,6 +228,13 @@ function NewTaskModal({
               <label className="field-label">Due</label>
               <input type="date" name="due" className="field-input" />
             </div>
+          </div>
+          <div className="field">
+            <label className="field-label">Tags</label>
+            <input
+              type="text" name="tags" className="field-input"
+              placeholder="e.g. ui, bug"
+            />
           </div>
           {error && <div className="form-error">{error}</div>}
           <div className="modal-footer">
@@ -447,6 +471,8 @@ export default function BoardClient({ initialTasks, sprints, epics, users, initi
                     onDragStart={handleDragStart}
                     onOpenDetail={setDetailId}
                     showStoryPoints={showStoryPoints}
+                    activeTag={filterTag}
+                    onTagSelect={setFilterTag}
                   />
                 ))}
                 {isOver && (
@@ -477,6 +503,7 @@ export default function BoardClient({ initialTasks, sprints, epics, users, initi
           epics={epics}
           users={users}
           defaultStatus="todo"
+          sprintId={activeSprint?.id}
           onClose={() => setShowNew(false)}
           onCreated={handleTaskCreated}
         />
