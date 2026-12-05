@@ -10,6 +10,7 @@ import { assignmentNotification } from "./notifications";
 import { creationEvent, diffTask, snapshotFromRow, type TaskEventView } from "./activity";
 import { computeBurndown, sprintDays, type Burndown } from "./burndown";
 import { buildSprintReport, parseSprintReport, type SprintReport } from "./sprint-report";
+import { restorePlacement } from "./archive";
 
 // ─── Types ────────────────────────────────────────────────────
 
@@ -214,6 +215,40 @@ export async function deleteTask(id: string, actor: string | null = null): Promi
     const after  = await tx.task.update({ where: { id }, data: { archived: true } });
     await logChanges(tx, id, before, after, actor);
   });
+}
+
+/** Archived tasks, most recently archived first (`updated` ≈ archive time). */
+export async function getArchivedTasks(limit = 500): Promise<Task[]> {
+  const rows = await db.task.findMany({
+    where:   { archived: true },
+    orderBy: { updatedAt: "desc" },
+    take:    limit,
+  });
+  return rows.map(toTask);
+}
+
+/**
+ * Un-archives a task and logs it ("restored the task"). Tasks of a closed
+ * sprint go back to the backlog (see restorePlacement). Returns null if the
+ * task does not exist or is not archived.
+ */
+export async function restoreTask(id: string, actor: string | null = null): Promise<Task | null> {
+  const row = await db.$transaction(async tx => {
+    const before = await tx.task.findUnique({ where: { id }, include: { sprint: { select: { status: true } } } });
+    if (!before || !before.archived) return null;
+    const move  = restorePlacement({ status: before.status, sprint: before.sprintId }, before.sprint?.status);
+    const after = await tx.task.update({
+      where: { id },
+      data: {
+        archived: false,
+        ...(move.status !== undefined && { status: move.status }),
+        ...(move.sprint !== undefined && { sprintId: move.sprint }),
+      },
+    });
+    await logChanges(tx, id, before, after, actor);
+    return after;
+  });
+  return row ? toTask(row) : null;
 }
 
 type Tx = Prisma.TransactionClient;
