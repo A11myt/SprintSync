@@ -9,6 +9,8 @@ import {
   parseSyncPayload,
   parseTaskCreate,
   parseTaskPatch,
+  parseBoardSettingsPatch,
+  storedBoardSettings,
 } from "../validation";
 
 function errorsOf(r: { ok: boolean; errors?: string[] }) {
@@ -198,5 +200,25 @@ describe("findUnknownSyncRefs", () => {
       'task t2: unknown epic "nope"',
       'task t3: unknown sprint "sprint-99"',
     ]);
+  });
+});
+
+describe("board settings", () => {
+  it("accepts known boolean toggles", () => {
+    expect(parseBoardSettingsPatch({ showComments: false })).toEqual({ ok: true, value: { showComments: false } });
+    expect(parseBoardSettingsPatch({ showStoryPoints: true, showComments: undefined }))
+      .toEqual({ ok: true, value: { showStoryPoints: true } });
+  });
+  it("rejects unknown keys, non-booleans, empty patches and non-objects", () => {
+    expect(errorsOf(parseBoardSettingsPatch({ theme: "dark" }))).toEqual(["unknown setting: theme"]);
+    expect(errorsOf(parseBoardSettingsPatch({ showComments: "no" }))).toEqual(["showComments must be true or false"]);
+    expect(errorsOf(parseBoardSettingsPatch({ showComments: null }))).toHaveLength(1);
+    expect(errorsOf(parseBoardSettingsPatch({}))).toEqual(["nothing to update"]);
+    expect(errorsOf(parseBoardSettingsPatch([true]))).toHaveLength(1);
+  });
+  it("keeps only valid stored values", () => {
+    expect(storedBoardSettings({ showComments: false, showStoryPoints: "yes", extra: 1 })).toEqual({ showComments: false });
+    expect(storedBoardSettings(null)).toEqual({});
+    expect(storedBoardSettings("x")).toEqual({});
   });
 });

@@ -12,6 +12,7 @@ import { computeBurndown, sprintDays, type Burndown } from "./burndown";
 import { buildSprintReport, parseSprintReport, type SprintReport } from "./sprint-report";
 import { restorePlacement } from "./archive";
 import { detachFromDeletedSprint, sprintDeleteBlocker } from "./sprint-delete";
+import { storedBoardSettings } from "./validation";
 
 // ─── Types ────────────────────────────────────────────────────
 
@@ -632,7 +633,7 @@ export async function getBoardSettings(): Promise<BoardSettings> {
   const row = await db.setting.findUnique({ where: { key: BOARD_SETTINGS_KEY } });
   if (!row) return { ...BOARD_SETTINGS_DEFAULT };
   try {
-    return { ...BOARD_SETTINGS_DEFAULT, ...JSON.parse(row.value) };
+    return { ...BOARD_SETTINGS_DEFAULT, ...storedBoardSettings(JSON.parse(row.value)) };
   } catch {
     return { ...BOARD_SETTINGS_DEFAULT };
   }

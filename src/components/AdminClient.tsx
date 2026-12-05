@@ -198,17 +198,22 @@ export default function AdminClient({ initialUsers, initialInvites, currentUserI
   const saveBoardSettings = useCallback(async (patch: Partial<BoardSettings>) => {
     setBoardSaving(true);
     setBoardSaved(false);
-    const next = { ...boardSettings, ...patch };
-    setBoardSettings(next);
+    const previous = boardSettings;
+    setBoardSettings({ ...boardSettings, ...patch });
     const res = await fetch("/api/settings", {
       method:  "PATCH",
       headers: { "Content-Type": "application/json" },
       body:    JSON.stringify(patch),
-    });
+    }).catch(() => null);
     setBoardSaving(false);
-    if (res.ok) {
+    if (res?.ok) {
+      setBoardSettings(await res.json());
       setBoardSaved(true);
       setTimeout(() => setBoardSaved(false), 2000);
+    } else {
+      // Optimistic toggle failed: show the stored state again instead of a lie.
+      setBoardSettings(previous);
+      alert("Could not save board settings");
     }
   }, [boardSettings]);
 

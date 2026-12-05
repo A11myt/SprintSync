@@ -9,7 +9,7 @@
  *           clearable fields), anything else is validated.
  */
 
-import type { Epic, Priority, Sprint, Task, TaskPatch, TaskStatus } from "./data";
+import type { BoardSettings, Epic, Priority, Sprint, Task, TaskPatch, TaskStatus } from "./data";
 
 // ─── Allowed values ───────────────────────────────────────────
 
@@ -247,6 +247,45 @@ export function parseEpicPatch(body: unknown): Result<EpicPatch> {
   if (f.has("color"))       patch.color       = f.color();
   if (f.has("status"))      patch.status      = f.oneOf("status", EPIC_STATUSES);
   return f.result(patch);
+}
+
+// ─── Board settings ───────────────────────────────────────────
+
+export const BOARD_SETTING_KEYS = ["showStoryPoints", "showComments"] as const satisfies readonly (keyof BoardSettings)[];
+
+/**
+ * PATCH /api/settings: only known keys with boolean values. `null` is not
+ * allowed here – a toggle has no "empty" state.
+ */
+export function parseBoardSettingsPatch(body: unknown): Result<Partial<BoardSettings>> {
+  if (!isPlainObject(body)) return notAnObject();
+  const errors: string[] = [];
+  const patch: Partial<BoardSettings> = {};
+  for (const [key, value] of Object.entries(body)) {
+    if (value === undefined) continue;
+    if (!(BOARD_SETTING_KEYS as readonly string[]).includes(key)) {
+      errors.push(`unknown setting: ${key}`);
+    } else if (typeof value !== "boolean") {
+      errors.push(`${key} must be true or false`);
+    } else {
+      patch[key as keyof BoardSettings] = value;
+    }
+  }
+  if (!errors.length && Object.keys(patch).length === 0) errors.push("nothing to update");
+  return errors.length ? { ok: false, errors } : { ok: true, value: patch };
+}
+
+/**
+ * Settings as stored in the DB (parsed JSON): keeps only known keys with
+ * boolean values, so older/garbage rows cannot leak odd values into the UI.
+ */
+export function storedBoardSettings(stored: unknown): Partial<BoardSettings> {
+  if (!isPlainObject(stored)) return {};
+  const out: Partial<BoardSettings> = {};
+  for (const key of BOARD_SETTING_KEYS) {
+    if (typeof stored[key] === "boolean") out[key] = stored[key];
+  }
+  return out;
 }
 
 // ─── Obsidian sync ────────────────────────────────────────────
