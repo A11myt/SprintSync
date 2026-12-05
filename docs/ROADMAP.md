@@ -19,14 +19,15 @@ Stand: 2026-12-05. Priorität: **P1** = bald, **P2** = mittelfristig, **P3** = I
 | P2 | Eigener Notification-Typ (`kind`: comment/assignment) statt Wiederverwendung der Kommentar-Felder – braucht Migration |
 | P3 | Archiv: Detailansicht/Verlauf archivierter Tasks, Paginierung (aktuell die neuesten 500), echtes `archivedAt` statt `updatedAt` |
 | P3 | Obsidian-Sync: Verhalten bei Upsert eines archivierten Tasks klären/dokumentieren |
-| P3 | @Mentions in Kommentaren |
-| P3 | Verdrahtungstests auch für Sync-, Epic-, User- und Invite-Routen (Muster: `src/app/api/__tests__/routes.test.ts`) |
+| P3 | Verdrahtungstests auch für Sync-, Epic-, User- und Invite-Routen (Muster: `src/app/api/__tests__/routes.test.ts`; Kommentare/Notifications sind abgedeckt) |
+| P3 | Mentions: Hervorhebung auch auf der Notifications-Seite; Notification-Text „mentioned you“ statt Kommentartext (hängt am `kind`-Punkt oben) |
 | P3 | Velocity-Hinweis auch im Backlog beim Zuweisen an einen Sprint; Velocity nach Anzahl Tasks für Teams ohne Story Points |
 | P3 | Aufbewahrung des Aktivitätsprotokolls (aktuell unbegrenzt) |
 | P3 | Obsidian-Plugin im selben Repo/Monorepo dokumentieren und versionieren |
 
 ## Erledigt
 
+- 2026-12-05: @Mentions in Kommentaren (Benachrichtigung, Hervorhebung, Autocomplete im Task-Dialog); Kommentar auf fehlenden/archivierten Task → 404; Verdrahtungstests für Kommentar- und Notification-Routen
 - 2026-12-05: Geplante Sprints löschen (Tasks zurück ins Backlog), Rechteprüfung `canDelete` zentral in `src/lib/permissions.ts`
 - 2026-12-05: Verdrahtungstests für Task-, Archiv- und Sprint-Routen ohne DB (gemockte Session/Datenschicht)
 - 2026-12-05: Archiv-Ansicht `/archive` mit Suche und Wiederherstellen (`POST /api/tasks/[id]/restore`, Regel in `src/lib/archive.ts`)

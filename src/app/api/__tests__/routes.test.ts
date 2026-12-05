@@ -24,6 +24,11 @@ const data = {
   updateSprint:     vi.fn(),
   saveSprintReport: vi.fn(),
   deleteSprint:     vi.fn(),
+  getComments:      vi.fn(),
+  createComment:    vi.fn(),
+  notifyCommentRecipients: vi.fn(),
+  getNotifications:        vi.fn(),
+  markNotificationsRead:   vi.fn(),
 };
 vi.mock("@/lib/data", () => data);
 
@@ -31,6 +36,8 @@ const tasksRoute   = await import("../tasks/route");
 const taskRoute    = await import("../tasks/[id]/route");
 const restoreRoute = await import("../tasks/[id]/restore/route");
 const sprintRoute  = await import("../sprints/[id]/route");
+const commentsRoute      = await import("../tasks/[id]/comments/route");
+const notificationsRoute = await import("../notifications/route");
 
 const admin  = { user: { name: "ada",  role: "admin",  permissions: [] } };
 const member = { user: { name: "bob",  role: "member", permissions: [] } };
@@ -61,6 +68,10 @@ describe("session check", () => {
     ["POST restore",              () => restoreRoute.POST(req("POST"), ctx("t1"))],
     ["PATCH /api/sprints/[id]",   () => sprintRoute.PATCH(req("PATCH", { status: "active" }), ctx("S1"))],
     ["DELETE /api/sprints/[id]",  () => sprintRoute.DELETE(req("DELETE"), ctx("S1"))],
+    ["GET comments",              () => commentsRoute.GET(req("GET"), ctx("t1"))],
+    ["POST comments",             () => commentsRoute.POST(req("POST", { body: "hi" }), ctx("t1"))],
+    ["GET /api/notifications",    () => notificationsRoute.GET()],
+    ["POST /api/notifications",   () => notificationsRoute.POST()],
   ])("%s → 401 without session, no data access", async (_name, call) => {
     auth.mockResolvedValue(null);
     const res = await call();
@@ -243,5 +254,46 @@ describe("sprints", () => {
       expect(res.status).toBe(409);
       expect((await res.json()).error).toMatch(/Active/);
     });
+  });
+});
+
+describe("comments", () => {
+  it("POST rejects empty, missing and malformed bodies with 400", async () => {
+    for (const body of [{ body: "   " }, {}, { body: 42 }, "{not json", "null"]) {
+      const res = await commentsRoute.POST(req("POST", body), ctx("t1"));
+      expect(res.status).toBe(400);
+    }
+    expect(data.createComment).not.toHaveBeenCalled();
+  });
+
+  it("POST answers 404 for missing (or archived) tasks without saving", async () => {
+    data.getTask.mockResolvedValue(null);
+    const res = await commentsRoute.POST(req("POST", { body: "hi" }), ctx("nope"));
+    expect(res.status).toBe(404);
+    expect(data.createComment).not.toHaveBeenCalled();
+    expect(data.notifyCommentRecipients).not.toHaveBeenCalled();
+  });
+
+  it("POST saves the trimmed comment as the session user and notifies (incl. mentions)", async () => {
+    const task = { id: "t1", title: "Hi", assignee: "cleo", createdBy: "ada" };
+    data.getTask.mockResolvedValue(task);
+    data.createComment.mockResolvedValue({ id: "c1", taskId: "t1", author: "bob", body: "@cleo look" });
+    const res = await commentsRoute.POST(req("POST", { body: "  @cleo look  " }), ctx("t1"));
+    expect(res.status).toBe(201);
+    expect((await res.json()).id).toBe("c1");
+    expect(data.createComment).toHaveBeenCalledWith("t1", "bob", "@cleo look");
+    expect(data.notifyCommentRecipients).toHaveBeenCalledWith(task, "bob", "@cleo look");
+  });
+});
+
+describe("notifications", () => {
+  it("only reads and marks the session user's notifications", async () => {
+    data.getNotifications.mockResolvedValue([]);
+    await notificationsRoute.GET();
+    expect(data.getNotifications).toHaveBeenCalledWith("bob");
+
+    const res = await notificationsRoute.POST();
+    expect(res.status).toBe(204);
+    expect(data.markNotificationsRead).toHaveBeenCalledWith("bob");
   });
 });
