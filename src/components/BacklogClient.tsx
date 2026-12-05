@@ -3,8 +3,9 @@
 import { useState, useCallback, useEffect } from "react";
 import type { Task, Sprint, Epic } from "@/lib/data";
 import { usePersistentFilter } from "@/hooks/usePersistentFilter";
-import { collectTags, matchesTag, normalizeTag } from "@/lib/tags";
+import { collectTags, matchesTag, normalizeTag, parseTagInput } from "@/lib/tags";
 import TaskDetailModal from "@/components/TaskDetailModal";
+import TagChips from "@/components/TagChips";
 
 interface Props {
   initialTasks: Task[];
@@ -38,7 +39,7 @@ function NewTaskModal({
       title,
       status:   "backlog",
       priority: fd.get("priority") ?? "medium",
-      tags:     [],
+      tags:     parseTagInput((fd.get("tags") as string | null) ?? ""),
     };
     if (fd.get("epic"))     payload.epic     = fd.get("epic");
     if (fd.get("assignee")) payload.assignee = fd.get("assignee");
@@ -118,6 +119,13 @@ function NewTaskModal({
                 {users.map(u => <option key={u} value={u}>{u}</option>)}
               </select>
             </div>
+          </div>
+          <div className="field">
+            <label className="field-label">Tags</label>
+            <input
+              type="text" name="tags" className="field-input"
+              placeholder="e.g. ui, bug"
+            />
           </div>
           {error && <div className="form-error">{error}</div>}
           <div className="modal-footer">
@@ -269,7 +277,10 @@ export default function BacklogClient({ initialTasks, sprints, epics, users }: P
                     onClick={() => setDetailId(task.id)}
                   >
                     <td className="px-5 py-2.5">
-                      <span className="text-base">{task.title}</span>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-base">{task.title}</span>
+                        <TagChips tags={task.tags} activeTag={filterTag} onSelect={setFilterTag} />
+                      </div>
                     </td>
                     <td className="px-3 py-2.5">
                       <span className={`prio prio-${task.priority}`} />
