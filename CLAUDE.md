@@ -20,4 +20,6 @@ npm test
 AUTH_SECRET=dummy npm run build
 ```
 
-Nicht abgedeckt: Alles, was eine echte PostgreSQL-DB braucht (API-Routen, Login, UI-Flows). Dafür gibt es noch keine Test-DB/E2E-Setup – siehe `docs/ROADMAP.md`.
+Die Verdrahtung der API-Routen (Session, Rechte, Validierung, Fehler-Mapping) prüft `src/app/api/__tests__/routes.test.ts` mit gemockter Session/Datenschicht – neue Routen dort mit abdecken.
+
+Nicht abgedeckt: Alles, was eine echte PostgreSQL-DB braucht (Prisma-Queries in `data.ts`, Login, UI-Flows). Dafür gibt es noch keine Test-DB/E2E-Setup – siehe `docs/ROADMAP.md`.

@@ -1,12 +1,12 @@
 # Roadmap (Vorschlag)
 
-Stand: 2026-12-04. Priorität: **P1** = bald, **P2** = mittelfristig, **P3** = Idee.
+Stand: 2026-12-05. Priorität: **P1** = bald, **P2** = mittelfristig, **P3** = Idee.
 
 ## Qualität & Sicherheit
 
 | Prio | Punkt | Warum |
 |------|-------|-------|
-| P1 | Test-DB + Integrationstests der API-Routen (Postgres in Docker oder `pg-mem`) | Routen sind bislang nur per Typecheck/Build geprüft; Validierung ist unit-getestet, die Verdrahtung in den Routen nicht |
+| P1 | Test-DB + Integrationstests der API-Routen (Postgres in Docker oder `pg-mem`) | Verdrahtung (Session, Rechte, Validierung, Fehler-Mapping) ist jetzt mit gemockter Datenschicht getestet; die Prisma-Queries in `data.ts` selbst weiterhin nicht |
 | P1 | CI (GitHub Actions): typecheck, test, build | Schutz vor Regressionen bei PRs |
 | P3 | Login-Limit persistent/geteilt (DB oder Redis), falls mehrere Instanzen laufen | Aktuell In-Memory pro Prozess |
 | P3 | Middleware (Edge) prüft nur die Signatur des JWT; Seiten/APIs prüfen die DB. Falls nötig: kurzer In-Memory-Cache für den User-Lookup, wenn die zusätzliche Query pro `auth()` messbar wird | Ein indizierter Lookup pro Request ist für kleine Teams unkritisch |
@@ -20,13 +20,15 @@ Stand: 2026-12-04. Priorität: **P1** = bald, **P2** = mittelfristig, **P3** = I
 | P3 | Archiv: Detailansicht/Verlauf archivierter Tasks, Paginierung (aktuell die neuesten 500), echtes `archivedAt` statt `updatedAt` |
 | P3 | Obsidian-Sync: Verhalten bei Upsert eines archivierten Tasks klären/dokumentieren |
 | P3 | @Mentions in Kommentaren |
+| P3 | Verdrahtungstests auch für Sync-, Epic-, User- und Invite-Routen (Muster: `src/app/api/__tests__/routes.test.ts`) |
 | P3 | Velocity-Hinweis auch im Backlog beim Zuweisen an einen Sprint; Velocity nach Anzahl Tasks für Teams ohne Story Points |
 | P3 | Aufbewahrung des Aktivitätsprotokolls (aktuell unbegrenzt) |
-| P3 | Löschen von Sprints (Tasks zurück ins Backlog) |
 | P3 | Obsidian-Plugin im selben Repo/Monorepo dokumentieren und versionieren |
 
 ## Erledigt
 
+- 2026-12-05: Geplante Sprints löschen (Tasks zurück ins Backlog), Rechteprüfung `canDelete` zentral in `src/lib/permissions.ts`
+- 2026-12-05: Verdrahtungstests für Task-, Archiv- und Sprint-Routen ohne DB (gemockte Session/Datenschicht)
 - 2026-12-05: Archiv-Ansicht `/archive` mit Suche und Wiederherstellen (`POST /api/tasks/[id]/restore`, Regel in `src/lib/archive.ts`)
 - 2026-12-05: Tags beim Anlegen setzen; Tag-Chips auf Board-Karten und Backlog-Zeilen (Klick filtert); neuer Task auf dem Board landet im gewählten Sprint
 - 2026-12-04: Sprint-Auswertung: Aktivitätsprotokoll (`TaskEvent`), Verlauf im Task-Dialog, Burndown im Dashboard, Sprint-Bericht beim Abschluss (auch per Sync), Velocity + Planungshinweis
