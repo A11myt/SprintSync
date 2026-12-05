@@ -1,10 +1,12 @@
 /**
  * PATCH  /api/epics/[id]  → Update epic
- * DELETE /api/epics/[id]  → Delete epic (409 if tasks assigned)
+ * DELETE /api/epics/[id]  → Delete epic (admin only; 409 while active tasks use it,
+ *                            archived tasks lose the reference)
  */
 import { NextRequest, NextResponse } from "next/server";
-import { updateEpic, deleteEpic, getTasks } from "@/lib/data";
+import { updateEpic, deleteEpic } from "@/lib/data";
 import { auth } from "@/auth";
+import { requireAdmin } from "@/lib/auth-helpers";
 import { errorResponse, invalid } from "@/lib/api";
 import { parseEpicPatch } from "@/lib/validation";
 
@@ -32,19 +34,20 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const session = await auth();
-    if (session?.user.role !== "admin") {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
+    const guard = await requireAdmin();
+    if ("response" in guard) return guard.response;
+
     const { id } = await params;
-    const tasks = (await getTasks()).filter(t => t.epic === id);
-    if (tasks.length > 0) {
+    const result = await deleteEpic(id);
+    if (!result.ok && result.reason === "not-found") {
+      return NextResponse.json({ error: "Epic not found" }, { status: 404 });
+    }
+    if (!result.ok) {
       return NextResponse.json(
-        { error: `Epic still has ${tasks.length} task(s). Please reassign them first.` },
+        { error: `Epic still has ${result.openTasks} task(s). Please reassign them first.` },
         { status: 409 }
       );
     }
-    await deleteEpic(id);
     return new NextResponse(null, { status: 204 });
   } catch (err) {
     return errorResponse(err);
