@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
-import { getTasks, getSprints, getEpics, getUsers } from "@/lib/data";
+import { getTasks, getSprints, getEpics, getUsers, getBoardSettings, getSprintReports } from "@/lib/data";
 import AppLayout from "@/components/AppLayout";
 import BacklogClient from "@/components/BacklogClient";
 
@@ -8,16 +8,25 @@ export default async function BacklogPage() {
   const session = await auth();
   if (!session) redirect("/login");
 
-  const [tasks, sprints, epics, users] = await Promise.all([
+  const [tasks, sprints, epics, users, boardSettings, reports] = await Promise.all([
     getTasks(),
     getSprints(),
     getEpics(),
     getUsers(),
+    getBoardSettings(),
+    getSprintReports(),
   ]);
 
   return (
     <AppLayout>
-      <BacklogClient initialTasks={tasks} sprints={sprints} epics={epics} users={users} />
+      <BacklogClient
+        initialTasks={tasks}
+        sprints={sprints}
+        epics={epics}
+        users={users}
+        boardSettings={boardSettings}
+        reports={reports}
+      />
     </AppLayout>
   );
 }
