@@ -7,7 +7,8 @@ Schlankes, selbst gehostetes Sprint-Board für kleine Teams – mit Zwei-Wege-Sy
 - **Dashboard** mit aktivem Sprint, Fortschritt, **Burndown** (Story Points pro Tag + Ideallinie) und eigenen Aufgaben
 - **Board** (Kanban: backlog → todo → in-progress → review → done)
 - **Filter** in Board und Backlog nach Epic, Priorität und Tag (merkt sich die letzte Auswahl); Tags erscheinen als Chips auf Karten/Zeilen, Klick auf einen Chip filtert danach
-- **Backlog**, **Sprints** (planen, aktivieren, abschließen) und **Epics**
+- **Backlog**, **Sprints** (planen, aktivieren, abschließen, geplante Sprints löschen) und **Epics**
+  - Löschen geht nur bei Status `planned` und mit Recht Admin oder `canDelete` (`DELETE /api/sprints/[id]`). Offene Tasks des Sprints kommen in den Backlog, erledigte behalten ihren Status. Aktive Sprints werden abgeschlossen, geschlossene bleiben wegen Bericht und Velocity erhalten.
 - **Archiv** (`/archive`): archivierte Tasks durchsuchen und wiederherstellen (Recht wie Archivieren: Admin oder `canDelete`). Tasks eines geschlossenen Sprints kommen dabei ohne Sprint in den Backlog.
 - **Sprint-Auswertung** (siehe [unten](#sprint-auswertung)): Verlauf je Task, Sprint-Bericht beim Abschluss, Velocity und Planungshinweis
 - Aufgaben mit Priorität, Assignee, Story Points, Fälligkeitsdatum, Tags und Markdown-Text
@@ -62,6 +63,7 @@ Header: `x-api-key: <SYNC_API_KEY>`
   - Erlaubte Werte: siehe [Validierung](#validierung).
   - Setzt der Sync einen Sprint auf `closed`, wird danach ein Sprint-Bericht gespeichert. Anders als in der UI
     verschiebt/archiviert der Sync dabei keine Tasks – das bleibt Sache des Vaults.
+  - Ein in der UI gelöschter Sprint wird beim nächsten Sync wieder angelegt, wenn er noch im Vault steht. Also auch dort entfernen.
 
 ## Sprint-Auswertung
 
@@ -109,6 +111,8 @@ src/lib/validation.ts  Payload-Validierung (getestet)
 src/lib/activity.ts    Aktivitätsprotokoll: Diff und Anzeige (getestet)
 src/lib/burndown.ts, sprint-report.ts, velocity.ts  Sprint-Auswertung (rein, getestet)
 src/lib/api*.ts    Einheitliche Fehlerantworten der API-Routen
+src/lib/permissions.ts, sprint-delete.ts  Rechte- und Sprint-Lösch-Regeln (rein, getestet)
+src/app/api/__tests__/  Verdrahtungstests der API-Routen (Session/Datenschicht gemockt, ohne DB)
 src/auth*.ts       NextAuth-Konfiguration, src/middleware.ts schützt Routen
 ```
 

@@ -1,6 +1,8 @@
 "use client";
 
 import { useState, useCallback, useMemo } from "react";
+import { useSession } from "next-auth/react";
+import { canDelete } from "@/lib/permissions";
 import type { Sprint, Task, Epic, BoardSettings } from "@/lib/data";
 import type { SprintReport, SprintReportTask } from "@/lib/sprint-report";
 import { computeVelocity, planningHint, OVER_COMMIT_RATIO, UNDER_COMMIT_RATIO, type PlanningLevel } from "@/lib/velocity";
@@ -295,6 +297,9 @@ export default function SprintsClient({ initialSprints, tasks: initialTasks, epi
   const [detailId, setDetailId]     = useState<string | null>(null);
   const [reports, setReports]       = useState<Record<string, SprintReport>>(initialReports ?? {});
   const [reportId, setReportId]     = useState<string | null>(null);
+  const [actionError, setActionError] = useState("");
+  const { data: session } = useSession();
+  const mayDelete = canDelete(session?.user);
 
   const handleTaskSaved = useCallback((updated: Task) => {
     setTasks(prev => prev.map(t => t.id === updated.id ? updated : t));
@@ -348,6 +353,28 @@ export default function SprintsClient({ initialSprints, tasks: initialTasks, epi
     }
   }, []);
 
+  const handleDelete = useCallback(async (sprint: Sprint) => {
+    const n = tasks.filter(t => t.sprint === sprint.id).length;
+    const msg = n > 0
+      ? `Delete sprint "${sprint.title}"? Its ${n} task(s) go back to the backlog.`
+      : `Delete sprint "${sprint.title}"?`;
+    if (!confirm(msg)) return;
+    setActionError("");
+    const res = await fetch(`/api/sprints/${sprint.id}`, { method: "DELETE" });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      setActionError(body.error ?? "Could not delete the sprint");
+      return;
+    }
+    setSprints(prev => prev.filter(s => s.id !== sprint.id));
+    setTasks(prev => prev.map(t => {
+      if (t.sprint !== sprint.id) return t;
+      const { sprint: _removed, ...rest } = t;
+      return t.status === "done" ? rest : { ...rest, status: "backlog" as const };
+    }));
+    if (expandedId === sprint.id) setExpandedId(null);
+  }, [tasks, expandedId]);
+
   const handleCreated = useCallback((sprint: Sprint) => {
     setSprints(prev => [...prev, sprint]);
   }, []);
@@ -363,6 +390,7 @@ export default function SprintsClient({ initialSprints, tasks: initialTasks, epi
           + Sprint
         </button>
       </div>
+      {actionError && <div className="form-error mb-4">{actionError}</div>}
 
       {/* Velocity across closed sprints (from stored reports) */}
       {showStoryPoints && velocity.entries.length > 0 && (
@@ -526,6 +554,15 @@ export default function SprintsClient({ initialSprints, tasks: initialTasks, epi
                 >
                   ↓ MD
                 </button>
+                {sprint.status === "planned" && mayDelete && (
+                  <button
+                    className="btn-danger"
+                    title="Delete this planned sprint – its tasks go back to the backlog"
+                    onClick={() => handleDelete(sprint)}
+                  >
+                    Delete
+                  </button>
+                )}
               </div>
 
               {reportId === sprint.id && report && <SprintReportPanel report={report} />}

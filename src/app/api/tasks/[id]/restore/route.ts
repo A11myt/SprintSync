@@ -4,6 +4,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
+import { canDelete } from "@/lib/permissions";
 import { restoreTask } from "@/lib/data";
 import { errorResponse } from "@/lib/api";
 
@@ -15,10 +16,7 @@ export async function POST(
     const session = await auth();
     if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-    const canRestore =
-      session.user.role === "admin" ||
-      session.user.permissions?.includes("canDelete");
-    if (!canRestore) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    if (!canDelete(session.user)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
     const { id } = await params;
     const task = await restoreTask(id, session.user?.name ?? null);

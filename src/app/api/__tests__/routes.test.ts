@@ -1,0 +1,247 @@
+/**
+ * Wiring tests for API routes without a database: `auth()` and the data
+ * layer are mocked, so these check what the routes add on top of the pure
+ * modules – session/permission checks, validation → 400, call order and
+ * arguments, and error → status mapping. The DB queries themselves are not
+ * covered (see docs/ROADMAP.md: test DB).
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const auth = vi.fn();
+vi.mock("@/auth", () => ({ auth: () => auth() }));
+
+const data = {
+  getTasks:         vi.fn(),
+  getTask:          vi.fn(),
+  createTask:       vi.fn(),
+  updateTask:       vi.fn(),
+  deleteTask:       vi.fn(),
+  restoreTask:      vi.fn(),
+  notifyAssignee:   vi.fn(),
+  getSprint:        vi.fn(),
+  getSprints:       vi.fn(),
+  updateSprint:     vi.fn(),
+  saveSprintReport: vi.fn(),
+  deleteSprint:     vi.fn(),
+};
+vi.mock("@/lib/data", () => data);
+
+const tasksRoute   = await import("../tasks/route");
+const taskRoute    = await import("../tasks/[id]/route");
+const restoreRoute = await import("../tasks/[id]/restore/route");
+const sprintRoute  = await import("../sprints/[id]/route");
+
+const admin  = { user: { name: "ada",  role: "admin",  permissions: [] } };
+const member = { user: { name: "bob",  role: "member", permissions: [] } };
+const editor = { user: { name: "cleo", role: "member", permissions: ["canDelete"] } };
+
+function req(method: string, body?: unknown, url = "http://test/api/x"): NextRequest {
+  return new NextRequest(url, {
+    method,
+    ...(body !== undefined && {
+      body: typeof body === "string" ? body : JSON.stringify(body),
+      headers: { "content-type": "application/json" },
+    }),
+  });
+}
+const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  auth.mockResolvedValue(member);
+});
+
+describe("session check", () => {
+  it.each([
+    ["GET /api/tasks",            () => tasksRoute.GET(req("GET"))],
+    ["POST /api/tasks",           () => tasksRoute.POST(req("POST", { title: "x" }))],
+    ["PATCH /api/tasks/[id]",     () => taskRoute.PATCH(req("PATCH", { title: "x" }), ctx("t1"))],
+    ["DELETE /api/tasks/[id]",    () => taskRoute.DELETE(req("DELETE"), ctx("t1"))],
+    ["POST restore",              () => restoreRoute.POST(req("POST"), ctx("t1"))],
+    ["PATCH /api/sprints/[id]",   () => sprintRoute.PATCH(req("PATCH", { status: "active" }), ctx("S1"))],
+    ["DELETE /api/sprints/[id]",  () => sprintRoute.DELETE(req("DELETE"), ctx("S1"))],
+  ])("%s → 401 without session, no data access", async (_name, call) => {
+    auth.mockResolvedValue(null);
+    const res = await call();
+    expect(res.status).toBe(401);
+    for (const fn of Object.values(data)) expect(fn).not.toHaveBeenCalled();
+  });
+});
+
+describe("tasks", () => {
+  it("GET filters by query parameters", async () => {
+    data.getTasks.mockResolvedValue([
+      { id: "a", sprint: "S1", status: "todo" },
+      { id: "b", sprint: "S2", status: "todo" },
+      { id: "c", sprint: "S1", status: "done" },
+    ]);
+    const res = await tasksRoute.GET(req("GET", undefined, "http://test/api/tasks?sprint=S1&status=todo"));
+    expect((await res.json()).map((t: { id: string }) => t.id)).toEqual(["a"]);
+  });
+
+  it("POST rejects invalid payloads with 400 and the error list", async () => {
+    const res = await tasksRoute.POST(req("POST", { title: "", status: "nope" }));
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.errors.length).toBeGreaterThan(0);
+    expect(data.createTask).not.toHaveBeenCalled();
+  });
+
+  it("POST answers 400 on malformed JSON", async () => {
+    const res = await tasksRoute.POST(req("POST", "{not json"));
+    expect(res.status).toBe(400);
+  });
+
+  it("POST creates with the session user as author and notifies the assignee", async () => {
+    const task = { id: "t1", title: "Hi", assignee: "cleo" };
+    data.createTask.mockResolvedValue(task);
+    const res = await tasksRoute.POST(req("POST", { title: "Hi", assignee: "cleo" }));
+    expect(res.status).toBe(201);
+    expect(data.createTask).toHaveBeenCalledWith(expect.objectContaining({ title: "Hi", createdBy: "bob" }));
+    expect(data.notifyAssignee).toHaveBeenCalledWith(task, "bob");
+  });
+
+  it("PATCH notifies only when the assignee actually changes", async () => {
+    data.getTask.mockResolvedValue({ id: "t1", assignee: "cleo" });
+    data.updateTask.mockResolvedValue({ id: "t1", assignee: "cleo" });
+    await taskRoute.PATCH(req("PATCH", { assignee: "cleo" }), ctx("t1"));
+    expect(data.notifyAssignee).not.toHaveBeenCalled();
+
+    data.updateTask.mockResolvedValue({ id: "t1", assignee: "ada" });
+    await taskRoute.PATCH(req("PATCH", { assignee: "ada" }), ctx("t1"));
+    expect(data.notifyAssignee).toHaveBeenCalledTimes(1);
+  });
+
+  it("PATCH without assignee does not load the old task", async () => {
+    data.updateTask.mockResolvedValue({ id: "t1" });
+    await taskRoute.PATCH(req("PATCH", { title: "New" }), ctx("t1"));
+    expect(data.getTask).not.toHaveBeenCalled();
+    expect(data.updateTask).toHaveBeenCalledWith("t1", { title: "New" }, "bob");
+  });
+
+  it("PATCH maps a missing record (Prisma P2025) to 404", async () => {
+    data.updateTask.mockRejectedValue(Object.assign(new Error("not found"), { code: "P2025" }));
+    const res = await taskRoute.PATCH(req("PATCH", { title: "New" }), ctx("nope"));
+    expect(res.status).toBe(404);
+  });
+
+  it("unexpected errors become a generic 500 without internals", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    data.getTasks.mockRejectedValue(new Error("connection string postgres://secret"));
+    const res = await tasksRoute.GET(req("GET"));
+    expect(res.status).toBe(500);
+    expect(JSON.stringify(await res.json())).not.toContain("secret");
+    spy.mockRestore();
+  });
+});
+
+describe("archive / restore rights", () => {
+  it("members without canDelete get 403", async () => {
+    expect((await taskRoute.DELETE(req("DELETE"), ctx("t1"))).status).toBe(403);
+    expect((await restoreRoute.POST(req("POST"), ctx("t1"))).status).toBe(403);
+    expect(data.deleteTask).not.toHaveBeenCalled();
+    expect(data.restoreTask).not.toHaveBeenCalled();
+  });
+
+  it("canDelete permission and admins may archive and restore", async () => {
+    auth.mockResolvedValue(editor);
+    expect((await taskRoute.DELETE(req("DELETE"), ctx("t1"))).status).toBe(204);
+    expect(data.deleteTask).toHaveBeenCalledWith("t1", "cleo");
+
+    auth.mockResolvedValue(admin);
+    data.restoreTask.mockResolvedValue({ id: "t1" });
+    expect((await restoreRoute.POST(req("POST"), ctx("t1"))).status).toBe(200);
+  });
+
+  it("restore of a non-archived task → 404", async () => {
+    auth.mockResolvedValue(admin);
+    data.restoreTask.mockResolvedValue(null);
+    expect((await restoreRoute.POST(req("POST"), ctx("t1"))).status).toBe(404);
+  });
+});
+
+describe("sprints", () => {
+  it("activating deactivates the other active sprint", async () => {
+    data.getSprints.mockResolvedValue([
+      { id: "S1", status: "active" },
+      { id: "S2", status: "planned" },
+    ]);
+    data.updateSprint.mockResolvedValue({ id: "S2", status: "active" });
+    const res = await sprintRoute.PATCH(req("PATCH", { status: "active" }), ctx("S2"));
+    expect(res.status).toBe(200);
+    expect(data.updateSprint).toHaveBeenCalledWith("S1", { status: "planned" });
+    expect(data.updateSprint).toHaveBeenCalledWith("S2", { status: "active" });
+  });
+
+  it("closing saves the report first, then moves open tasks back and archives done ones", async () => {
+    const calls: string[] = [];
+    data.getSprint.mockResolvedValue({ id: "S1", status: "active", title: "S1" });
+    data.saveSprintReport.mockImplementation(async () => { calls.push("report"); });
+    data.getTasks.mockResolvedValue([
+      { id: "a", sprint: "S1", status: "done" },
+      { id: "b", sprint: "S1", status: "in-progress" },
+      { id: "c", sprint: "S2", status: "todo" },
+    ]);
+    data.deleteTask.mockImplementation(async (id: string) => { calls.push(`archive:${id}`); });
+    data.updateTask.mockImplementation(async (id: string) => { calls.push(`backlog:${id}`); });
+    data.updateSprint.mockResolvedValue({ id: "S1", status: "closed" });
+
+    const res = await sprintRoute.PATCH(req("PATCH", { status: "closed", moveOpenToBacklog: true }), ctx("S1"));
+    expect(res.status).toBe(200);
+    expect(calls).toEqual(["report", "archive:a", "backlog:b"]);
+    expect(data.updateTask).toHaveBeenCalledWith("b", { status: "backlog", sprint: null }, "bob");
+    expect(data.updateSprint).toHaveBeenCalledWith("S1", { status: "closed" });
+  });
+
+  it("a failing report does not block closing", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    data.getSprint.mockResolvedValue({ id: "S1", status: "active" });
+    data.saveSprintReport.mockRejectedValue(new Error("boom"));
+    data.updateSprint.mockResolvedValue({ id: "S1", status: "closed" });
+    const res = await sprintRoute.PATCH(req("PATCH", { status: "closed" }), ctx("S1"));
+    expect(res.status).toBe(200);
+    spy.mockRestore();
+  });
+
+  it("closing an already closed sprint does not overwrite its report", async () => {
+    data.getSprint.mockResolvedValue({ id: "S1", status: "closed" });
+    data.updateSprint.mockResolvedValue({ id: "S1", status: "closed" });
+    await sprintRoute.PATCH(req("PATCH", { status: "closed" }), ctx("S1"));
+    expect(data.saveSprintReport).not.toHaveBeenCalled();
+  });
+
+  it("closing an unknown sprint → 404", async () => {
+    data.getSprint.mockResolvedValue(null);
+    const res = await sprintRoute.PATCH(req("PATCH", { status: "closed" }), ctx("S9"));
+    expect(res.status).toBe(404);
+    expect(data.updateSprint).not.toHaveBeenCalled();
+  });
+
+  describe("DELETE", () => {
+    it("needs admin or canDelete", async () => {
+      expect((await sprintRoute.DELETE(req("DELETE"), ctx("S1"))).status).toBe(403);
+      expect(data.deleteSprint).not.toHaveBeenCalled();
+    });
+
+    it("deletes and reports the number of moved tasks", async () => {
+      auth.mockResolvedValue(editor);
+      data.deleteSprint.mockResolvedValue({ ok: true, movedTasks: 3 });
+      const res = await sprintRoute.DELETE(req("DELETE"), ctx("S1"));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ movedTasks: 3 });
+      expect(data.deleteSprint).toHaveBeenCalledWith("S1", "cleo");
+    });
+
+    it("maps not-found → 404 and blocked → 409 with the reason", async () => {
+      auth.mockResolvedValue(admin);
+      data.deleteSprint.mockResolvedValue({ ok: false, reason: "not-found" });
+      expect((await sprintRoute.DELETE(req("DELETE"), ctx("S9"))).status).toBe(404);
+
+      data.deleteSprint.mockResolvedValue({ ok: false, reason: "blocked", message: "Active sprints cannot be deleted" });
+      const res = await sprintRoute.DELETE(req("DELETE"), ctx("S1"));
+      expect(res.status).toBe(409);
+      expect((await res.json()).error).toMatch(/Active/);
+    });
+  });
+});

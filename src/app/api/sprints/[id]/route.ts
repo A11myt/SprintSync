@@ -1,10 +1,12 @@
 /**
- * PATCH /api/sprints/[id]  → Update sprint (activate / close; closing stores a SprintReport)
+ * PATCH  /api/sprints/[id]  → Update sprint (activate / close; closing stores a SprintReport)
+ * DELETE /api/sprints/[id]  → Delete a planned sprint (admin or "canDelete"); its tasks go back to the backlog
  */
 import { NextRequest, NextResponse } from "next/server";
 import {
-  getSprint, getSprints, updateSprint, getTasks, updateTask, deleteTask, saveSprintReport,
+  getSprint, getSprints, updateSprint, getTasks, updateTask, deleteTask, saveSprintReport, deleteSprint,
 } from "@/lib/data";
+import { canDelete } from "@/lib/permissions";
 import { auth } from "@/auth";
 import { errorResponse, invalid } from "@/lib/api";
 import { parseSprintPatch } from "@/lib/validation";
@@ -60,6 +62,28 @@ export async function PATCH(
 
     const sprint = await updateSprint(id, patch);
     return NextResponse.json(sprint);
+  } catch (err) {
+    return errorResponse(err);
+  }
+}
+
+export async function DELETE(
+  _req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  try {
+    const session = await auth();
+    if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    if (!canDelete(session.user)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+
+    const { id } = await params;
+    const result = await deleteSprint(id, session.user?.name ?? null);
+    if (!result.ok) {
+      return result.reason === "not-found"
+        ? NextResponse.json({ error: "Not found" }, { status: 404 })
+        : NextResponse.json({ error: result.message }, { status: 409 });
+    }
+    return NextResponse.json({ movedTasks: result.movedTasks });
   } catch (err) {
     return errorResponse(err);
   }
