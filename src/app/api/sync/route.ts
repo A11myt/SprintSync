@@ -11,6 +11,9 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { getSprint, getSprintReport, logChanges, saveSprintReport } from "@/lib/data";
+import { SYNC_ACTOR } from "@/lib/activity";
+import { newlyClosedSprintIds } from "@/lib/sprint-report";
 import { safeEqual } from "@/lib/safe-equal";
 import { errorResponse, invalid } from "@/lib/api";
 import { findUnknownSyncRefs, parseSyncPayload } from "@/lib/validation";
@@ -38,12 +41,14 @@ export async function POST(req: NextRequest) {
   const { epics, sprints, tasks, skipped } = parsed.value;
 
   try {
+    // Sprints this sync closes; they get a report after the commit (see below).
+    let closedNow: string[] = [];
     // All-or-nothing: one bad record must not leave the vault half-synced.
     const synced = await db.$transaction(async tx => {
       // Tasks may only reference epics/sprints that exist or arrive with this payload.
       const [dbEpics, dbSprints] = await Promise.all([
         tx.epic.findMany({ select: { id: true } }),
-        tx.sprint.findMany({ select: { id: true } }),
+        tx.sprint.findMany({ select: { id: true, status: true } }),
       ]);
       const refErrors = findUnknownSyncRefs(
         tasks,
@@ -56,15 +61,34 @@ export async function POST(req: NextRequest) {
       for (const { id, ...data } of epics) {
         await tx.epic.upsert({ where: { id }, update: data, create: { id, ...data } });
       }
+      closedNow = newlyClosedSprintIds(new Map(dbSprints.map(s => [s.id, s.status])), sprints);
       for (const { id, ...data } of sprints) {
         await tx.sprint.upsert({ where: { id }, update: data, create: { id, ...data } });
       }
+      // Activity log: only real differences are logged (the plugin always sends full objects).
+      const existing = new Map(
+        (await tx.task.findMany({ where: { id: { in: tasks.map(t => t.id) } } })).map(t => [t.id, t]),
+      );
       for (const { id, epic, sprint, ...rest } of tasks) {
-        const data = { ...rest, epicId: epic, sprintId: sprint };
-        await tx.task.upsert({ where: { id }, update: data, create: { id, ...data } });
+        const data  = { ...rest, epicId: epic, sprintId: sprint };
+        const after = await tx.task.upsert({ where: { id }, update: data, create: { id, ...data } });
+        await logChanges(tx, id, existing.get(id) ?? null, after, SYNC_ACTOR);
       }
       return { tasks: tasks.length, sprints: sprints.length, epics: epics.length };
     }, { timeout: 30_000 });
+
+    // Snapshot sprints closed from the vault, using the state after this sync.
+    // Unlike the UI, the sync does not move/archive tasks, so the order is safe.
+    // An existing report wins: a sprint closed in the UI and re-closed by an
+    // older vault state would otherwise get an empty snapshot.
+    for (const id of closedNow) {
+      try {
+        const sprint = await getSprint(id);
+        if (sprint && !(await getSprintReport(id))) await saveSprintReport(sprint, SYNC_ACTOR);
+      } catch (err) {
+        console.error("saveSprintReport (sync) failed", err);
+      }
+    }
 
     return NextResponse.json({ ok: true, synced, skipped });
   } catch (err) {

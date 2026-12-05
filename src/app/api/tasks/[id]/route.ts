@@ -39,10 +39,11 @@ export async function PATCH(
     const parsed = parseTaskPatch(await req.json());
     if (!parsed.ok) return invalid(parsed.errors);
 
+    const actor  = session.user?.name ?? null;
     const before = parsed.value.assignee !== undefined ? await getTask(id) : null;
-    const task   = await updateTask(id, parsed.value);
+    const task   = await updateTask(id, parsed.value, actor);
     if (before && task.assignee !== before.assignee) {
-      await notifyAssignee(task, session.user?.name ?? undefined);
+      await notifyAssignee(task, actor ?? undefined);
     }
     return NextResponse.json(task);
   } catch (err) {
@@ -67,7 +68,7 @@ export async function DELETE(
     }
 
     const { id } = await params;
-    await deleteTask(id);
+    await deleteTask(id, session.user?.name ?? null);
     return new NextResponse(null, { status: 204 });
   } catch (err) {
     return errorResponse(err);

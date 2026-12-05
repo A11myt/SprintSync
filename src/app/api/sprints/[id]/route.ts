@@ -1,8 +1,10 @@
 /**
- * PATCH /api/sprints/[id]  → Update sprint (activate / close)
+ * PATCH /api/sprints/[id]  → Update sprint (activate / close; closing stores a SprintReport)
  */
 import { NextRequest, NextResponse } from "next/server";
-import { getSprints, updateSprint, getTasks, updateTask, deleteTask } from "@/lib/data";
+import {
+  getSprint, getSprints, updateSprint, getTasks, updateTask, deleteTask, saveSprintReport,
+} from "@/lib/data";
 import { auth } from "@/auth";
 import { errorResponse, invalid } from "@/lib/api";
 import { parseSprintPatch } from "@/lib/validation";
@@ -30,18 +32,30 @@ export async function PATCH(
       );
     }
 
-    // When closing: move open tasks back to backlog, archive done tasks
+    // When closing: snapshot the sprint first (afterwards its tasks are gone).
+    // A failed report must not block closing the sprint.
+    if (patch.status === "closed") {
+      const current = await getSprint(id);
+      if (!current) return NextResponse.json({ error: "Not found" }, { status: 404 });
+      if (current.status !== "closed") {
+        try {
+          await saveSprintReport({ ...current, ...patch }, session.user?.name ?? null);
+        } catch (err) {
+          console.error("saveSprintReport failed", err);
+        }
+      }
+    }
+
+    // When closing: move open tasks back to backlog, archive done tasks.
+    // Sequential on purpose: each call is its own transaction (activity log),
+    // and many parallel transactions could exhaust the connection pool.
     if (patch.status === "closed" && moveOpenToBacklog) {
+      const actor = session.user?.name ?? null;
       const tasks = await getTasks();
-      const sprintTasks = tasks.filter(t => t.sprint === id);
-      await Promise.all([
-        ...sprintTasks
-          .filter(t => t.status !== "done")
-          .map(t => updateTask(t.id, { status: "backlog", sprint: null })),
-        ...sprintTasks
-          .filter(t => t.status === "done")
-          .map(t => deleteTask(t.id)),
-      ]);
+      for (const t of tasks.filter(t => t.sprint === id)) {
+        if (t.status === "done") await deleteTask(t.id, actor);
+        else await updateTask(t.id, { status: "backlog", sprint: null }, actor);
+      }
     }
 
     const sprint = await updateSprint(id, patch);

@@ -1,8 +1,12 @@
 "use client";
 
-import { useState, useCallback, useEffect } from "react";
-import { useSession } from "next-auth/react";
+import { useState, useCallback, useMemo } from "react";
 import type { Sprint, Task, Epic, BoardSettings } from "@/lib/data";
+import type { SprintReport, SprintReportTask } from "@/lib/sprint-report";
+import { computeVelocity, planningHint, OVER_COMMIT_RATIO, UNDER_COMMIT_RATIO, type PlanningLevel } from "@/lib/velocity";
+import BurndownChart from "./BurndownChart";
+import TaskDetailModal from "./TaskDetailModal";
+import VelocityChart from "./VelocityChart";
 
 interface Props {
   initialSprints: Sprint[];
@@ -10,228 +14,68 @@ interface Props {
   epics:          Epic[];
   users:          string[];
   boardSettings?: BoardSettings;
+  reports?:       Record<string, SprintReport>;
 }
+
+// ─── Sprint Report (closed sprints) ────────────────────────────
+
+function ReportTaskList({ label, tasks }: { label: string; tasks: SprintReportTask[] }) {
+  if (!tasks.length) return null;
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="text-2xs text-muted uppercase tracking-[1px]">{label} · {tasks.length}</span>
+      <ul className="flex flex-col gap-0.5 pl-3 m-0 list-none">
+        {tasks.map(t => (
+          <li key={t.id} className="flex items-center gap-2 text-2xs">
+            <span className="text-ink flex-1 truncate">{t.title}</span>
+            {t.assignee && <span className="text-muted shrink-0">@{t.assignee}</span>}
+            <span className="text-muted shrink-0 w-10 text-right">
+              {t.estimate === null ? "–" : `${t.estimate} ${t.estimate === 1 ? "pt" : "pts"}`}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+export function SprintReportPanel({ report }: { report: SprintReport }) {
+  const rate = report.completionRate === null ? "–" : `${Math.round(report.completionRate * 100)}%`;
+  const scope = report.scopeChange === 0 ? "±0" : report.scopeChange > 0 ? `+${report.scopeChange}` : `${report.scopeChange}`;
+  return (
+    <div className="mt-3 pt-3 border-t border-secondary flex flex-col gap-3">
+      <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted">
+        <span><span className="text-dim">Committed</span> {report.committedPoints} pts</span>
+        <span><span className="text-dim">Completed</span> {report.completedPoints} pts ({rate})</span>
+        <span><span className="text-dim">Scope change</span> {scope} pts</span>
+        <span><span className="text-dim">Carried over</span> {report.carriedOverPoints} pts</span>
+        <span className="text-dim">
+          closed {new Date(report.closedAt).toLocaleDateString()}{report.closedBy && ` by @${report.closedBy}`}
+        </span>
+      </div>
+      {report.burndown && report.burndown.days.length > 0 && <BurndownChart burndown={report.burndown} />}
+      <ReportTaskList label="Completed"    tasks={report.completed} />
+      <ReportTaskList label="Carried over" tasks={report.carriedOver} />
+    </div>
+  );
+}
+
+const PLANNING_COLOR: Record<PlanningLevel, string> = {
+  over:    "text-orange",
+  ok:      "text-success",
+  under:   "text-muted",
+  unknown: "text-muted",
+};
+
+const PLANNING_NOTE: Record<PlanningLevel, string> = {
+  over:    "more than the team usually completes",
+  ok:      "in line with recent sprints",
+  under:   "room for more",
+  unknown: "",
+};
 
 function daysLeft(endDate: string) {
   return Math.ceil((new Date(endDate).getTime() - Date.now()) / 86_400_000);
-}
-
-// ─── Task Detail Modal ─────────────────────────────────────────
-
-function TaskDetailModal({
-  taskId,
-  sprints,
-  epics,
-  users,
-  onClose,
-  onSaved,
-  showStoryPoints = true,
-}: {
-  taskId: string;
-  sprints: Sprint[];
-  epics: Epic[];
-  users: string[];
-  onClose: () => void;
-  onSaved: (task: Task) => void;
-  showStoryPoints?: boolean;
-}) {
-  const { data: session } = useSession();
-  const isAdmin = session?.user?.role === "admin";
-  const [task, setTask] = useState<Task | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    fetch(`/api/tasks/${taskId}`)
-      .then(r => r.json())
-      .then(t => { setTask(t); setLoading(false); })
-      .catch(() => { setError("Failed to load"); setLoading(false); });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [taskId]);
-
-  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (!task) return;
-    setSaving(true);
-    setError("");
-
-    const fd = new FormData(e.currentTarget);
-    const payload: Record<string, any> = {
-      title:    (fd.get("title") as string).trim(),
-      status:   fd.get("status"),
-      priority: fd.get("priority"),
-      body:     fd.get("body") ?? "",
-      // null (not undefined) so the server clears fields the user emptied
-      epic:     fd.get("epic")     || null,
-      sprint:   fd.get("sprint")   || null,
-      assignee: fd.get("assignee") || null,
-      due:      fd.get("due")      || null,
-      estimate: fd.get("estimate") ? Number(fd.get("estimate")) : null,
-    };
-
-    const res = await fetch(`/api/tasks/${taskId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-
-    setSaving(false);
-    if (!res.ok) {
-      const json = await res.json();
-      setError(json.error ?? "Failed to save");
-      return;
-    }
-
-    const saved = await res.json();
-    onSaved(saved);
-    onClose();
-  };
-
-  const handleDelete = async () => {
-    if (!confirm("Delete this task?")) return;
-    await fetch(`/api/tasks/${taskId}`, { method: "DELETE" });
-    onSaved({ ...task!, status: "backlog" } as Task);
-    onClose();
-  };
-
-  return (
-    <div
-      className="modal-overlay"
-      onClick={e => { if (e.target === e.currentTarget) onClose(); }}
-    >
-      <div className="modal w-[min(560px,95vw)]">
-        <div className="modal-header">
-          <span className="label">Edit Task</span>
-          <button
-            onClick={onClose}
-            className="text-muted hover:text-ink text-sm cursor-pointer
-                       bg-transparent border-0 p-1 leading-none"
-          >
-            ✕
-          </button>
-        </div>
-
-        {loading && <div className="py-8 text-center text-xs text-muted">Loading…</div>}
-
-        {!loading && task && (
-          <form onSubmit={handleSubmit} className="flex flex-col gap-3">
-            <div className="field">
-              <label className="field-label">Title</label>
-              <input
-                type="text"
-                name="title"
-                defaultValue={task.title}
-                className="field-input"
-                required
-              />
-            </div>
-            <div className="flex gap-2">
-              <div className="field">
-                <label className="field-label">Status</label>
-                <select name="status" defaultValue={task.status} className="field-input">
-                  <option value="backlog">Backlog</option>
-                  <option value="todo">To Do</option>
-                  <option value="in-progress">In Progress</option>
-                  <option value="review">Review</option>
-                  <option value="done">Done</option>
-                </select>
-              </div>
-              <div className="field">
-                <label className="field-label">Priority</label>
-                <select name="priority" defaultValue={task.priority} className="field-input">
-                  <option value="low">Low</option>
-                  <option value="medium">Medium</option>
-                  <option value="high">High</option>
-                  <option value="urgent">Urgent</option>
-                </select>
-              </div>
-              {showStoryPoints && (
-                <div className="field">
-                  <label className="field-label">Points</label>
-                  <input
-                    type="number"
-                    name="estimate"
-                    defaultValue={task.estimate ?? ""}
-                    className="field-input"
-                    placeholder="—"
-                    min="1"
-                    max="99"
-                  />
-                </div>
-              )}
-            </div>
-            <div className="flex gap-2">
-              <div className="field">
-                <label className="field-label">Epic</label>
-                <select name="epic" defaultValue={task.epic ?? ""} className="field-input">
-                  <option value="">— no epic —</option>
-                  {epics.map(e => <option key={e.id} value={e.id}>{e.title}</option>)}
-                </select>
-              </div>
-              <div className="field">
-                <label className="field-label">Sprint</label>
-                <select name="sprint" defaultValue={task.sprint ?? ""} className="field-input">
-                  <option value="">— no sprint —</option>
-                  {sprints.map(s => <option key={s.id} value={s.id}>{s.title}</option>)}
-                </select>
-              </div>
-              <div className="field">
-                <label className="field-label">Due</label>
-                <input
-                  type="date"
-                  name="due"
-                  defaultValue={task.due ?? ""}
-                  className="field-input"
-                />
-              </div>
-            </div>
-            <div className="flex gap-2">
-              <div className="field flex-1">
-                <label className="field-label">Assignee</label>
-                <select name="assignee" defaultValue={task.assignee ?? ""} className="field-input">
-                  <option value="">— unassigned —</option>
-                  {users.map(u => <option key={u} value={u}>{u}</option>)}
-                </select>
-              </div>
-              {task.createdBy && (
-                <div className="field flex-1">
-                  <label className="field-label">Created by</label>
-                  <div className="field-input text-muted">{task.createdBy}</div>
-                </div>
-              )}
-            </div>
-            <div className="field">
-              <label className="field-label">Description</label>
-              <textarea
-                name="body"
-                rows={5}
-                defaultValue={task.body}
-                className="field-input resize-y font-mono text-xs leading-relaxed"
-                placeholder="Markdown supported…"
-              />
-            </div>
-            {error && <div className="form-error">{error}</div>}
-            <div className="modal-footer">
-              {isAdmin && (
-                <button
-                  type="button"
-                  onClick={handleDelete}
-                  className="btn-danger mr-auto"
-                >
-                  Delete
-                </button>
-              )}
-              <button type="button" onClick={onClose} className="btn-ghost">Cancel</button>
-              <button type="submit" disabled={saving} className="btn-primary">
-                {saving ? "Saving…" : "Save"}
-              </button>
-            </div>
-          </form>
-        )}
-      </div>
-    </div>
-  );
 }
 
 // ─── New Sprint Modal ──────────────────────────────────────────
@@ -441,7 +285,7 @@ function downloadMarkdown(filename: string, content: string) {
   URL.revokeObjectURL(url);
 }
 
-export default function SprintsClient({ initialSprints, tasks: initialTasks, epics, users, boardSettings }: Props) {
+export default function SprintsClient({ initialSprints, tasks: initialTasks, epics, users, boardSettings, reports: initialReports }: Props) {
   const showComments    = boardSettings?.showComments    ?? true;
   const showStoryPoints = boardSettings?.showStoryPoints ?? true;
   const [sprints, setSprints]       = useState<Sprint[]>(initialSprints);
@@ -449,12 +293,15 @@ export default function SprintsClient({ initialSprints, tasks: initialTasks, epi
   const [showNew, setShowNew]       = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [detailId, setDetailId]     = useState<string | null>(null);
+  const [reports, setReports]       = useState<Record<string, SprintReport>>(initialReports ?? {});
+  const [reportId, setReportId]     = useState<string | null>(null);
 
   const handleTaskSaved = useCallback((updated: Task) => {
     setTasks(prev => prev.map(t => t.id === updated.id ? updated : t));
   }, []);
 
   const epicMap = Object.fromEntries(epics.map(e => [e.id, e]));
+  const velocity = useMemo(() => computeVelocity(Object.values(reports)), [reports]);
 
   function sprintStats(sprintId: string) {
     const st   = tasks.filter(t => t.sprint === sprintId);
@@ -491,6 +338,13 @@ export default function SprintsClient({ initialSprints, tasks: initialTasks, epi
         }
         return next;
       });
+      if (action === "close") {
+        const r = await fetch(`/api/sprints/${sprintId}/report`);
+        if (r.ok) {
+          const report: SprintReport = await r.json();
+          setReports(prev => ({ ...prev, [sprintId]: report }));
+        }
+      }
     }
   }, []);
 
@@ -510,6 +364,20 @@ export default function SprintsClient({ initialSprints, tasks: initialTasks, epi
         </button>
       </div>
 
+      {/* Velocity across closed sprints (from stored reports) */}
+      {showStoryPoints && velocity.entries.length > 0 && (
+        <div className="bg-surface border border-secondary rounded-sm p-4 mb-4">
+          <div className="flex items-baseline justify-between mb-2">
+            <span className="label">Velocity</span>
+            <span className="text-xs text-muted">
+              Ø <span className="text-ink font-medium">{velocity.average}</span> pts / sprint
+              {" "}(last {velocity.basedOn === 1 ? "sprint" : `${velocity.basedOn} sprints`})
+            </span>
+          </div>
+          <VelocityChart velocity={velocity} />
+        </div>
+      )}
+
       {/* Sprint list */}
       <div className="flex flex-col gap-2">
         {sprints.length === 0 && (
@@ -520,7 +388,16 @@ export default function SprintsClient({ initialSprints, tasks: initialTasks, epi
         )}
 
         {sprints.map(sprint => {
-          const stats    = sprintStats(sprint.id);
+          const report   = sprint.status === "closed" ? reports[sprint.id] : undefined;
+          // Closed sprints lose their tasks (moved/archived); show the stored snapshot instead.
+          const stats    = report
+            ? {
+                total:      report.completedTasks + report.carriedOverTasks,
+                done:       report.completedTasks,
+                points:     report.completedPoints + report.carriedOverPoints,
+                donePoints: report.completedPoints,
+              }
+            : sprintStats(sprint.id);
           const pct      = stats.total > 0 ? Math.round((stats.done / stats.total) * 100) : 0;
           const days     = sprint.endDate ? daysLeft(sprint.endDate) : null;
           const isActive = sprint.status === "active";
@@ -532,7 +409,7 @@ export default function SprintsClient({ initialSprints, tasks: initialTasks, epi
                 "bg-surface border border-secondary border-l-2 rounded-sm p-4",
                 "transition-colors duration-150",
                 isActive ? "border-l-primary" : "border-l-outline",
-                sprint.status === "closed" ? "opacity-40" : "",
+                sprint.status === "closed" && reportId !== sprint.id ? "opacity-40" : "",
               ].join(" ")}
             >
               {/* Top row */}
@@ -588,6 +465,20 @@ export default function SprintsClient({ initialSprints, tasks: initialTasks, epi
                 ))}
               </div>
 
+              {/* Planning hint: planned points vs. recent velocity */}
+              {showStoryPoints && sprint.status !== "closed" && velocity.entries.length > 0 && (() => {
+                const hint = planningHint(stats.points, velocity);
+                return (
+                  <div
+                    className={`text-xs mb-3 ${PLANNING_COLOR[hint.level]}`}
+                    title={`Flagged above ${Math.round(OVER_COMMIT_RATIO * 100)}% or below ${Math.round(UNDER_COMMIT_RATIO * 100)}% of the average completed points.`}
+                  >
+                    {hint.text}
+                    {PLANNING_NOTE[hint.level] && <span className="text-dim"> · {PLANNING_NOTE[hint.level]}</span>}
+                  </div>
+                );
+              })()}
+
               {/* Actions */}
               <div className="flex gap-1.5 flex-wrap">
                 {sprint.status === "planned" && (
@@ -607,7 +498,15 @@ export default function SprintsClient({ initialSprints, tasks: initialTasks, epi
                   </button>
                 )}
                 <a href="/board" className="btn-ghost">Board →</a>
-                {stats.total > 0 && (
+                {report && (
+                  <button
+                    className="btn-ghost"
+                    onClick={() => setReportId(reportId === sprint.id ? null : sprint.id)}
+                  >
+                    {reportId === sprint.id ? "Hide Report" : "Report"}
+                  </button>
+                )}
+                {!report && stats.total > 0 && (
                   <button
                     className="btn-ghost"
                     onClick={() => setExpandedId(expandedId === sprint.id ? null : sprint.id)}
@@ -628,6 +527,8 @@ export default function SprintsClient({ initialSprints, tasks: initialTasks, epi
                   ↓ MD
                 </button>
               </div>
+
+              {reportId === sprint.id && report && <SprintReportPanel report={report} />}
 
               {/* Expandable task list */}
               {expandedId === sprint.id && (() => {
@@ -706,6 +607,7 @@ export default function SprintsClient({ initialSprints, tasks: initialTasks, epi
           users={users}
           onClose={() => setDetailId(null)}
           onSaved={handleTaskSaved}
+          showComments={showComments}
           showStoryPoints={showStoryPoints}
         />
       )}

@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
-import { getTasks, getSprints, getEpics, getActiveSprint, getUsers } from "@/lib/data";
+import { getTasks, getSprints, getEpics, getActiveSprint, getUsers, getSprintBurndown } from "@/lib/data";
 import AppLayout from "@/components/AppLayout";
 import DashboardClient from "@/components/DashboardClient";
 
@@ -15,6 +15,7 @@ export default async function DashboardPage() {
     getActiveSprint(),
     getUsers(),
   ]);
+  const burndown = activeSprint ? await getSprintBurndown(activeSprint) : null;
 
   return (
     <AppLayout>
@@ -23,6 +24,7 @@ export default async function DashboardPage() {
         epics={epics}
         sprints={sprints}
         activeSprint={activeSprint}
+        burndown={burndown}
         users={users}
       />
     </AppLayout>

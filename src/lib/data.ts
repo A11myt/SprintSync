@@ -3,9 +3,13 @@
  * Async data-access layer backed by Prisma / PostgreSQL.
  */
 
+import type { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { epicIdBase, nextSprintId, uniqueEpicId } from "./ids";
 import { assignmentNotification } from "./notifications";
+import { creationEvent, diffTask, snapshotFromRow, type TaskEventView } from "./activity";
+import { computeBurndown, sprintDays, type Burndown } from "./burndown";
+import { buildSprintReport, parseSprintReport, type SprintReport } from "./sprint-report";
 
 // ─── Types ────────────────────────────────────────────────────
 
@@ -135,20 +139,24 @@ export async function getTask(id: string): Promise<Task | null> {
 export async function createTask(
   data: Omit<Task, "id" | "created" | "updated">
 ): Promise<Task> {
-  const row = await db.task.create({
-    data: {
-      title:     data.title,
-      status:    data.status,
-      priority:  data.priority,
-      epicId:    data.epic       ?? null,
-      sprintId:  data.sprint     ?? null,
-      assignee:  data.assignee   ?? null,
-      createdBy: data.createdBy  ?? null,
-      tags:      data.tags ?? [],
-      estimate:  data.estimate   ?? null,
-      due:       data.due        ?? null,
-      body:      data.body       ?? "",
-    },
+  const row = await db.$transaction(async tx => {
+    const created = await tx.task.create({
+      data: {
+        title:     data.title,
+        status:    data.status,
+        priority:  data.priority,
+        epicId:    data.epic       ?? null,
+        sprintId:  data.sprint     ?? null,
+        assignee:  data.assignee   ?? null,
+        createdBy: data.createdBy  ?? null,
+        tags:      data.tags ?? [],
+        estimate:  data.estimate   ?? null,
+        due:       data.due        ?? null,
+        body:      data.body       ?? "",
+      },
+    });
+    await tx.taskEvent.create({ data: creationEvent(created.id, data.createdBy) });
+    return created;
   });
   return toTask(row);
 }
@@ -167,30 +175,128 @@ export type TaskPatch = Partial<
   }
 >;
 
+/**
+ * Applies `patch` and logs one TaskEvent per actually changed field.
+ * `actor` is the username shown in the activity log (null = unknown).
+ */
 export async function updateTask(
   id: string,
-  patch: TaskPatch
+  patch: TaskPatch,
+  actor: string | null = null,
 ): Promise<Task> {
-  const row = await db.task.update({
-    where: { id },
-    data: {
-      ...(patch.title     !== undefined && { title:    patch.title }),
-      ...(patch.status    !== undefined && { status:   patch.status }),
-      ...(patch.priority  !== undefined && { priority: patch.priority }),
-      ...(patch.epic      !== undefined && { epicId:   patch.epic ?? null }),
-      ...(patch.sprint    !== undefined && { sprintId: patch.sprint ?? null }),
-      ...(patch.assignee  !== undefined && { assignee: patch.assignee ?? null }),
-      ...(patch.tags      !== undefined && { tags:     patch.tags }),
-      ...(patch.estimate  !== undefined && { estimate: patch.estimate ?? null }),
-      ...(patch.due       !== undefined && { due:      patch.due ?? null }),
-      ...(patch.body      !== undefined && { body:     patch.body }),
-    },
+  const row = await db.$transaction(async tx => {
+    const before = await tx.task.findUniqueOrThrow({ where: { id } });
+    const after  = await tx.task.update({
+      where: { id },
+      data: {
+        ...(patch.title     !== undefined && { title:    patch.title }),
+        ...(patch.status    !== undefined && { status:   patch.status }),
+        ...(patch.priority  !== undefined && { priority: patch.priority }),
+        ...(patch.epic      !== undefined && { epicId:   patch.epic ?? null }),
+        ...(patch.sprint    !== undefined && { sprintId: patch.sprint ?? null }),
+        ...(patch.assignee  !== undefined && { assignee: patch.assignee ?? null }),
+        ...(patch.tags      !== undefined && { tags:     patch.tags }),
+        ...(patch.estimate  !== undefined && { estimate: patch.estimate ?? null }),
+        ...(patch.due       !== undefined && { due:      patch.due ?? null }),
+        ...(patch.body      !== undefined && { body:     patch.body }),
+      },
+    });
+    await logChanges(tx, id, before, after, actor);
+    return after;
   });
   return toTask(row);
 }
 
-export async function deleteTask(id: string): Promise<void> {
-  await db.task.update({ where: { id }, data: { archived: true } });
+/** Archives (soft-deletes) a task and logs it. */
+export async function deleteTask(id: string, actor: string | null = null): Promise<void> {
+  await db.$transaction(async tx => {
+    const before = await tx.task.findUniqueOrThrow({ where: { id } });
+    const after  = await tx.task.update({ where: { id }, data: { archived: true } });
+    await logChanges(tx, id, before, after, actor);
+  });
+}
+
+type Tx = Prisma.TransactionClient;
+
+/** Writes the activity events for a task change inside the given transaction. */
+export async function logChanges(
+  tx: Tx,
+  taskId: string,
+  before: Parameters<typeof snapshotFromRow>[0] | null,
+  after:  Parameters<typeof snapshotFromRow>[0],
+  actor:  string | null | undefined,
+): Promise<void> {
+  const events = before
+    ? diffTask(taskId, snapshotFromRow(before), snapshotFromRow(after), actor)
+    : [creationEvent(taskId, actor)];
+  if (events.length) await tx.taskEvent.createMany({ data: events });
+}
+
+// ─── Activity ─────────────────────────────────────────────────
+
+/** Activity log of one task: the latest `limit` events, oldest first. */
+export async function getTaskEvents(taskId: string, limit = 500): Promise<TaskEventView[]> {
+  const rows = await db.taskEvent.findMany({
+    where:   { taskId },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take:    limit,
+  });
+  return rows.reverse().map(r => ({
+    id:        r.id,
+    taskId:    r.taskId,
+    actor:     r.actor,
+    field:     r.field,
+    fromValue: r.fromValue,
+    toValue:   r.toValue,
+    created:   r.createdAt.toISOString(),
+  }));
+}
+
+/**
+ * Burndown for a sprint, reconstructed from the activity log. Includes tasks
+ * that were moved out of the sprint or archived later. Null without valid dates.
+ */
+export async function getSprintBurndown(
+  sprint: Pick<Sprint, "id" | "startDate" | "endDate">,
+  now: Date = new Date(),
+): Promise<Burndown | null> {
+  const days = sprintDays(sprint.startDate, sprint.endDate);
+  if (!days.length) return null;
+  const since = new Date(`${days[0]}T00:00:00Z`);
+
+  const [current, moved, first] = await Promise.all([
+    db.task.findMany({ where: { sprintId: sprint.id }, select: { id: true } }),
+    db.taskEvent.findMany({
+      where:  { field: "sprint", createdAt: { gte: since }, OR: [{ fromValue: sprint.id }, { toValue: sprint.id }] },
+      select: { taskId: true },
+    }),
+    db.taskEvent.findFirst({ orderBy: { createdAt: "asc" }, select: { createdAt: true } }),
+  ]);
+  const ids = [...new Set([...current.map(t => t.id), ...moved.map(e => e.taskId)])];
+
+  const [tasks, events] = await Promise.all([
+    db.task.findMany({
+      where:  { id: { in: ids } },
+      select: { id: true, sprintId: true, status: true, estimate: true, archived: true, createdAt: true },
+    }),
+    db.taskEvent.findMany({
+      where:  { taskId: { in: ids }, createdAt: { gte: since } },
+      select: { taskId: true, field: true, fromValue: true, toValue: true, createdAt: true },
+    }),
+  ]);
+
+  return computeBurndown({
+    sprintId:  sprint.id,
+    startDate: sprint.startDate,
+    endDate:   sprint.endDate,
+    now:       now.toISOString(),
+    logStart:  first?.createdAt.toISOString() ?? null,
+    tasks: tasks.map(t => ({
+      id: t.id, sprint: t.sprintId, status: t.status, estimate: t.estimate,
+      archived: t.archived, created: t.createdAt.toISOString(),
+    })),
+    events: events.map(e => ({ ...e, created: e.createdAt.toISOString() })),
+  });
 }
 
 // ─── Comments ─────────────────────────────────────────────────
@@ -322,6 +428,59 @@ export async function updateSprint(
     include: { tasks: { where: { archived: false }, select: { id: true } } },
   });
   return toSprint(row);
+}
+
+export async function getSprint(id: string): Promise<Sprint | null> {
+  const row = await db.sprint.findUnique({
+    where:   { id },
+    include: { tasks: { where: { archived: false }, select: { id: true } } },
+  });
+  return row ? toSprint(row) : null;
+}
+
+// ─── Sprint reports ───────────────────────────────────────────
+
+/**
+ * Builds and stores the closing snapshot of a sprint. Must run *before* open
+ * tasks are moved to the backlog and done tasks are archived.
+ */
+export async function saveSprintReport(
+  sprint: Pick<Sprint, "id" | "title" | "goal" | "startDate" | "endDate">,
+  closedBy: string | null,
+  now: Date = new Date(),
+): Promise<SprintReport> {
+  const [rows, burndown] = await Promise.all([
+    db.task.findMany({
+      where:  { sprintId: sprint.id, archived: false },
+      select: { id: true, title: true, status: true, estimate: true, assignee: true },
+    }),
+    getSprintBurndown(sprint, now),
+  ]);
+  const report = buildSprintReport({ sprint, tasks: rows, burndown, closedAt: now.toISOString(), closedBy });
+  // Prisma's Json input type does not accept interfaces directly; the report is plain JSON data.
+  const data = JSON.parse(JSON.stringify(report));
+  await db.sprintReport.upsert({
+    where:  { sprintId: sprint.id },
+    create: { sprintId: sprint.id, data },
+    update: { data },
+  });
+  return report;
+}
+
+export async function getSprintReport(sprintId: string): Promise<SprintReport | null> {
+  const row = await db.sprintReport.findUnique({ where: { sprintId } });
+  return row ? parseSprintReport(row.data) : null;
+}
+
+/** All valid stored reports, keyed by sprint id. */
+export async function getSprintReports(): Promise<Record<string, SprintReport>> {
+  const rows = await db.sprintReport.findMany();
+  const out: Record<string, SprintReport> = {};
+  for (const row of rows) {
+    const report = parseSprintReport(row.data);
+    if (report) out[row.sprintId] = report;
+  }
+  return out;
 }
 
 // ─── Epics ────────────────────────────────────────────────────

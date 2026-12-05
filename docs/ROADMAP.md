@@ -17,14 +17,17 @@ Stand: 2026-12-04. Priorität: **P1** = bald, **P2** = mittelfristig, **P3** = I
 | Prio | Punkt |
 |------|-------|
 | P2 | Eigener Notification-Typ (`kind`: comment/assignment) statt Wiederverwendung der Kommentar-Felder – braucht Migration |
-| P2 | Sprint-Burndown im Dashboard (Story Points über Zeit) |
 | P2 | Tags schon beim Anlegen eines Tasks setzen (aktuell nur im Bearbeiten-Dialog) und als Chips auf Board-Karten anzeigen |
 | P2 | Archiv-Ansicht: archivierte/erledigte Tasks wiederherstellen |
 | P3 | @Mentions in Kommentaren |
+| P3 | Velocity-Hinweis auch im Backlog beim Zuweisen an einen Sprint; Velocity nach Anzahl Tasks für Teams ohne Story Points |
+| P3 | Aufbewahrung des Aktivitätsprotokolls (aktuell unbegrenzt) |
 | P3 | Löschen von Sprints (Tasks zurück ins Backlog) |
 | P3 | Obsidian-Plugin im selben Repo/Monorepo dokumentieren und versionieren |
 
 ## Erledigt
+
+- 2026-12-04: Sprint-Auswertung: Aktivitätsprotokoll (`TaskEvent`), Verlauf im Task-Dialog, Burndown im Dashboard, Sprint-Bericht beim Abschluss (auch per Sync), Velocity + Planungshinweis
 
 - 2026-12-04: Rolle/Rechte werden bei jeder Session-Prüfung aus der DB nachgeladen; gelöschte User sind sofort abgemeldet
 - 2026-12-04: Tag-Filter in Board/Backlog, Tags im Task-Dialog bearbeitbar (`src/lib/tags.ts`)

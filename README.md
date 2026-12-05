@@ -4,10 +4,11 @@ Schlankes, selbst gehostetes Sprint-Board für kleine Teams – mit Zwei-Wege-Sy
 
 ## Features
 
-- **Dashboard** mit aktivem Sprint, Fortschritt und eigenen Aufgaben
+- **Dashboard** mit aktivem Sprint, Fortschritt, **Burndown** (Story Points pro Tag + Ideallinie) und eigenen Aufgaben
 - **Board** (Kanban: backlog → todo → in-progress → review → done)
 - **Filter** in Board und Backlog nach Epic, Priorität und Tag (merkt sich die letzte Auswahl)
 - **Backlog**, **Sprints** (planen, aktivieren, abschließen) und **Epics**
+- **Sprint-Auswertung** (siehe [unten](#sprint-auswertung)): Verlauf je Task, Sprint-Bericht beim Abschluss, Velocity und Planungshinweis
 - Aufgaben mit Priorität, Assignee, Story Points, Fälligkeitsdatum, Tags und Markdown-Text
 - **Kommentare** mit Benachrichtigungen an Assignee und Ersteller
 - **Benachrichtigung bei Zuweisung** einer Aufgabe (außer bei Selbstzuweisung)
@@ -58,6 +59,25 @@ Header: `x-api-key: <SYNC_API_KEY>`
   - Alles-oder-nichts: Der Sync läuft in einer Transaktion. Ungültige Werte oder unbekannte Epic-/Sprint-IDs → `400` mit `{ error, errors: [...] }`, es wird nichts geschrieben.
   - Einträge ohne `id` oder `title` werden übersprungen und in `skipped` gezählt. Antwort: `{ ok, synced: { tasks, sprints, epics }, skipped }`.
   - Erlaubte Werte: siehe [Validierung](#validierung).
+  - Setzt der Sync einen Sprint auf `closed`, wird danach ein Sprint-Bericht gespeichert. Anders als in der UI
+    verschiebt/archiviert der Sync dabei keine Tasks – das bleibt Sache des Vaults.
+
+## Sprint-Auswertung
+
+Grundlage ist ein **Aktivitätsprotokoll** (`TaskEvent`): Jede Änderung eines Task-Felds wird mit Akteur und Zeitpunkt
+gespeichert – aus der UI (eingeloggter User), beim Sprint-Abschluss und aus dem Obsidian-Sync (Akteur
+`obsidian-sync`, nur echte Unterschiede). Beschreibungstexte werden nicht gespeichert, nur „geändert“.
+
+| Ansicht | Wo | Datenbasis |
+|---------|----|-----------|
+| **Verlauf** eines Tasks | Task-Dialog → „History“ (`GET /api/tasks/[id]/activity`) | `TaskEvent` |
+| **Burndown** | Dashboard (aktiver Sprint), Sprint-Bericht | Ereignisse rückwärts abgespielt (`src/lib/burndown.ts`); Sprints, die vor dem Protokoll begannen, sind als „approximate“ markiert |
+| **Sprint-Bericht** | Sprints → „Report“ bei geschlossenen Sprints (`GET /api/sprints/[id]/report`) | Snapshot beim Schließen (`SprintReport`): zugesagt, erledigt, Scope-Änderung, übertragen, Burndown |
+| **Velocity** + Planungshinweis | Sprints-Seite (nur mit Story Points) | Ø erledigter Punkte der letzten 3 Berichte (`src/lib/velocity.ts`); „Planned X pts · Ø Y pts“ je geplantem/aktivem Sprint, orange ab > 120 % |
+
+Berichte entstehen beim Schließen in der UI und – wenn der Vault einen Sprint auf `closed` setzt – nach dem Sync
+(Akteur `obsidian-sync`; ein vorhandener Bericht wird nicht überschrieben). Sprints, die vor dieser Funktion
+geschlossen wurden, haben keinen Bericht und zählen nicht zur Velocity.
 
 ## Validierung
 
@@ -84,6 +104,8 @@ src/components/    Client-Komponenten der einzelnen Ansichten
 src/lib/data.ts    Datenzugriff (Prisma) + Typen
 src/lib/ids.ts     Reine ID-Helfer (getestet)
 src/lib/validation.ts  Payload-Validierung (getestet)
+src/lib/activity.ts    Aktivitätsprotokoll: Diff und Anzeige (getestet)
+src/lib/burndown.ts, sprint-report.ts, velocity.ts  Sprint-Auswertung (rein, getestet)
 src/lib/api*.ts    Einheitliche Fehlerantworten der API-Routen
 src/auth*.ts       NextAuth-Konfiguration, src/middleware.ts schützt Routen
 ```
