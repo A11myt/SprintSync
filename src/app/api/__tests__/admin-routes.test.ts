@@ -282,7 +282,7 @@ describe("setup", () => {
     expect(res.status).toBe(201);
     expect(db.user.create.mock.calls[0][0].data.role).toBe("admin");
     // Check + insert run in one serializable transaction.
-    expect(db.$transaction.mock.calls[0][1]).toEqual({ isolationLevel: "Serializable" });
+    expect((db.$transaction.mock.calls[0] as unknown[])[1]).toEqual({ isolationLevel: "Serializable" });
   });
 
   it("re-checks inside the transaction: a user created meanwhile closes setup", async () => {
