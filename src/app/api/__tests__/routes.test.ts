@@ -21,6 +21,7 @@ const data = {
   planTasks:        vi.fn(),
   editTasks:        vi.fn(),
   archiveTasks:     vi.fn(),
+  restoreTasks:     vi.fn(),
   notifyAssignee:   vi.fn(),
   getSprint:        vi.fn(),
   getSprints:       vi.fn(),
@@ -41,6 +42,7 @@ const restoreRoute = await import("../tasks/[id]/restore/route");
 const planRoute    = await import("../tasks/plan/route");
 const bulkRoute    = await import("../tasks/bulk/route");
 const archiveRoute = await import("../tasks/archive/route");
+const bulkRestoreRoute = await import("../tasks/restore/route");
 const sprintRoute  = await import("../sprints/[id]/route");
 const commentsRoute      = await import("../tasks/[id]/comments/route");
 const notificationsRoute = await import("../notifications/route");
@@ -75,6 +77,7 @@ describe("session check", () => {
     ["POST /api/tasks/plan",      () => planRoute.POST(req("POST", { ids: ["t1"], sprint: "S1" }))],
     ["POST /api/tasks/bulk",      () => bulkRoute.POST(req("POST", { ids: ["t1"], set: { priority: "high" } }))],
     ["POST /api/tasks/archive",   () => archiveRoute.POST(req("POST", { ids: ["t1"] }))],
+    ["POST /api/tasks/restore",   () => bulkRestoreRoute.POST(req("POST", { ids: ["t1"] }))],
     ["PATCH /api/sprints/[id]",   () => sprintRoute.PATCH(req("PATCH", { status: "active" }), ctx("S1"))],
     ["DELETE /api/sprints/[id]",  () => sprintRoute.DELETE(req("DELETE"), ctx("S1"))],
     ["GET comments",              () => commentsRoute.GET(req("GET"), ctx("t1"))],
@@ -320,6 +323,55 @@ describe("bulk archive (POST /api/tasks/archive)", () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     data.archiveTasks.mockRejectedValue(new Error("db exploded"));
     const res = await archiveRoute.POST(req("POST", { ids: ["t1"] }));
+    expect(res.status).toBe(500);
+    expect(JSON.stringify(await res.json())).not.toMatch(/exploded/);
+    spy.mockRestore();
+  });
+});
+
+describe("bulk restore (POST /api/tasks/restore)", () => {
+  it("members without canDelete get 403 before validation", async () => {
+    const res = await bulkRestoreRoute.POST(req("POST", { ids: ["t1"] }));
+    expect(res.status).toBe(403);
+    expect(data.restoreTasks).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["empty ids",  { ids: [] }],
+    ["ids number", { ids: 3 }],
+    ["array body", ["t1"]],
+    ["no body",    "{nope"],
+  ])("%s → 400", async (_name, body) => {
+    auth.mockResolvedValue(editor);
+    expect((await bulkRestoreRoute.POST(req("POST", body))).status).toBe(400);
+    expect(data.restoreTasks).not.toHaveBeenCalled();
+  });
+
+  it("canDelete/admin restore de-duplicated ids with the actor and get the counts", async () => {
+    auth.mockResolvedValue(editor);
+    data.restoreTasks.mockResolvedValue({ ok: true, restored: 2, toBacklog: 1 });
+    const res = await bulkRestoreRoute.POST(req("POST", { ids: ["t1", "t2", "t1"] }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ restored: 2, toBacklog: 1 });
+    expect(data.restoreTasks).toHaveBeenCalledWith(["t1", "t2"], "cleo");
+
+    auth.mockResolvedValue(admin);
+    expect((await bulkRestoreRoute.POST(req("POST", { ids: ["t1"] }))).status).toBe(200);
+  });
+
+  it("unknown/not archived tasks → 404 with ids", async () => {
+    auth.mockResolvedValue(admin);
+    data.restoreTasks.mockResolvedValue({ ok: false, reason: "tasks-not-found", ids: ["t9"] });
+    const res = await bulkRestoreRoute.POST(req("POST", { ids: ["t1", "t9"] }));
+    expect(res.status).toBe(404);
+    expect((await res.json()).ids).toEqual(["t9"]);
+  });
+
+  it("unexpected errors → 500 without internals", async () => {
+    auth.mockResolvedValue(admin);
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    data.restoreTasks.mockRejectedValue(new Error("db exploded"));
+    const res = await bulkRestoreRoute.POST(req("POST", { ids: ["t1"] }));
     expect(res.status).toBe(500);
     expect(JSON.stringify(await res.json())).not.toMatch(/exploded/);
     spy.mockRestore();

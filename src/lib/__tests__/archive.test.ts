@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { matchesArchiveQuery, restorePlacement } from "../archive";
+import { matchesArchiveQuery, restorePlacement, restoreSummary } from "../archive";
 
 describe("restorePlacement", () => {
   it("keeps tasks without sprint unchanged", () => {
@@ -49,5 +49,21 @@ describe("matchesArchiveQuery", () => {
   it("copes with missing tags/assignee", () => {
     expect(matchesArchiveQuery({ title: "Plain" }, "plain")).toBe(true);
     expect(matchesArchiveQuery({ title: "Plain", tags: null, assignee: null }, "#x")).toBe(false);
+  });
+});
+
+describe("restoreSummary", () => {
+  it("counts restored tasks with correct plural", () => {
+    expect(restoreSummary(1, 0)).toBe("1 task restored.");
+    expect(restoreSummary(3, 0)).toBe("3 tasks restored.");
+  });
+
+  it("mentions tasks that went to the backlog", () => {
+    expect(restoreSummary(3, 1)).toBe("3 tasks restored – 1 went to the backlog (sprint closed).");
+  });
+
+  it("says so when all went to the backlog", () => {
+    expect(restoreSummary(2, 2)).toBe("2 tasks restored to the backlog (sprint closed).");
+    expect(restoreSummary(1, 1)).toBe("1 task restored to the backlog (sprint closed).");
   });
 });

@@ -61,8 +61,8 @@ export function parseBulkPlan(body: unknown): Result<BulkPlanInput> {
   return errors.length ? { ok: false, errors } : { ok: true, value: { ids, sprint } };
 }
 
-/** Body of POST /api/tasks/archive: `{ ids: string[] }`. */
-export function parseBulkArchive(body: unknown): Result<{ ids: string[] }> {
+/** Body of POST /api/tasks/archive and /api/tasks/restore: `{ ids: string[] }`. */
+export function parseBulkIds(body: unknown): Result<{ ids: string[] }> {
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
     return { ok: false, errors: ["body must be a JSON object"] };
   }

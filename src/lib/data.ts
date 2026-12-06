@@ -381,6 +381,46 @@ export async function restoreTask(id: string, actor: string | null = null): Prom
   return row ? toTask(row) : null;
 }
 
+export type RestoreTasksResult =
+  | { ok: true; restored: number; toBacklog: number }
+  | { ok: false; reason: "tasks-not-found"; ids: string[] };
+
+/**
+ * Un-archives several tasks in one transaction, same placement rule and
+ * activity log as restoreTask. All-or-nothing: if any id is unknown or not
+ * archived (anymore), nothing changes and those ids are returned.
+ * `toBacklog` counts tasks that went back to the backlog because their
+ * sprint is closed or gone.
+ */
+export async function restoreTasks(ids: string[], actor: string | null = null): Promise<RestoreTasksResult> {
+  return db.$transaction(async tx => {
+    const rows    = await tx.task.findMany({
+      where:   { id: { in: ids }, archived: true },
+      include: { sprint: { select: { status: true } } },
+    });
+    const found   = new Map(rows.map(r => [r.id, r]));
+    const missing = ids.filter(id => !found.has(id));
+    if (missing.length) return { ok: false, reason: "tasks-not-found", ids: missing } as const;
+
+    let toBacklog = 0;
+    for (const id of ids) {
+      const before = found.get(id)!;
+      const move   = restorePlacement({ status: before.status, sprint: before.sprintId }, before.sprint?.status);
+      if (move.sprint !== undefined) toBacklog++;
+      const after  = await tx.task.update({
+        where: { id },
+        data: {
+          archived: false,
+          ...(move.status !== undefined && { status: move.status }),
+          ...(move.sprint !== undefined && { sprintId: move.sprint }),
+        },
+      });
+      await logChanges(tx, id, before, after, actor);
+    }
+    return { ok: true, restored: ids.length, toBacklog } as const;
+  }, { timeout: 20_000 }); // up to MAX_BULK_TASKS sequential updates
+}
+
 type Tx = Prisma.TransactionClient;
 
 /** Writes the activity events for a task change inside the given transaction. */

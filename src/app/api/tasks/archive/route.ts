@@ -10,7 +10,7 @@ import { archiveTasks } from "@/lib/data";
 import { auth } from "@/auth";
 import { canDelete } from "@/lib/permissions";
 import { errorResponse, invalid } from "@/lib/api";
-import { parseBulkArchive } from "@/lib/bulk-plan";
+import { parseBulkIds } from "@/lib/bulk-plan";
 
 export async function POST(req: NextRequest) {
   try {
@@ -18,7 +18,7 @@ export async function POST(req: NextRequest) {
     if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     if (!canDelete(session.user)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
-    const parsed = parseBulkArchive(await req.json());
+    const parsed = parseBulkIds(await req.json());
     if (!parsed.ok) return invalid(parsed.errors);
 
     const result = await archiveTasks(parsed.value.ids, session.user?.name ?? null);

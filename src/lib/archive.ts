@@ -42,3 +42,16 @@ export function matchesArchiveQuery(
   ].join(" ").toLowerCase();
   return terms.every(term => haystack.includes(term));
 }
+
+/**
+ * Status line after restoring several tasks, e.g.
+ * "3 tasks restored – 1 went to the backlog (sprint closed)."
+ */
+export function restoreSummary(restored: number, toBacklog: number): string {
+  const head = `${restored} task${restored === 1 ? "" : "s"} restored`;
+  if (toBacklog <= 0) return `${head}.`;
+  if (toBacklog >= restored) {
+    return `${head} to the backlog (sprint closed).`;
+  }
+  return `${head} – ${toBacklog} went to the backlog (sprint closed).`;
+}
