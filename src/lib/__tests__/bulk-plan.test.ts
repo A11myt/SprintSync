@@ -1,11 +1,11 @@
 import { describe, it, expect } from "vitest";
 import {
-  parseBulkPlan, parseBulkArchive, bulkPlanBlocker, toggleSelected, pruneSelected, selectionState, MAX_BULK_TASKS,
+  parseBulkPlan, parseBulkIds, bulkPlanBlocker, toggleSelected, pruneSelected, selectionState, MAX_BULK_TASKS,
 } from "../bulk-plan";
 
-describe("parseBulkArchive", () => {
+describe("parseBulkIds", () => {
   it("accepts trimmed, de-duplicated ids", () => {
-    expect(parseBulkArchive({ ids: [" a ", "a", "b"] })).toEqual({ ok: true, value: { ids: ["a", "b"] } });
+    expect(parseBulkIds({ ids: [" a ", "a", "b"] })).toEqual({ ok: true, value: { ids: ["a", "b"] } });
   });
 
   it.each([
@@ -16,7 +16,7 @@ describe("parseBulkArchive", () => {
     ["blank id",      { ids: [""] }],
     ["too many",      { ids: Array.from({ length: MAX_BULK_TASKS + 1 }, (_, i) => `t${i}`) }],
   ])("rejects %s", (_name, body) => {
-    expect(parseBulkArchive(body).ok).toBe(false);
+    expect(parseBulkIds(body).ok).toBe(false);
   });
 });
 
