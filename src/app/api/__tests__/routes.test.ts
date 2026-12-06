@@ -19,6 +19,7 @@ const data = {
   deleteTask:       vi.fn(),
   restoreTask:      vi.fn(),
   planTasks:        vi.fn(),
+  editTasks:        vi.fn(),
   notifyAssignee:   vi.fn(),
   getSprint:        vi.fn(),
   getSprints:       vi.fn(),
@@ -37,6 +38,7 @@ const tasksRoute   = await import("../tasks/route");
 const taskRoute    = await import("../tasks/[id]/route");
 const restoreRoute = await import("../tasks/[id]/restore/route");
 const planRoute    = await import("../tasks/plan/route");
+const bulkRoute    = await import("../tasks/bulk/route");
 const sprintRoute  = await import("../sprints/[id]/route");
 const commentsRoute      = await import("../tasks/[id]/comments/route");
 const notificationsRoute = await import("../notifications/route");
@@ -69,6 +71,7 @@ describe("session check", () => {
     ["DELETE /api/tasks/[id]",    () => taskRoute.DELETE(req("DELETE"), ctx("t1"))],
     ["POST restore",              () => restoreRoute.POST(req("POST"), ctx("t1"))],
     ["POST /api/tasks/plan",      () => planRoute.POST(req("POST", { ids: ["t1"], sprint: "S1" }))],
+    ["POST /api/tasks/bulk",      () => bulkRoute.POST(req("POST", { ids: ["t1"], set: { priority: "high" } }))],
     ["PATCH /api/sprints/[id]",   () => sprintRoute.PATCH(req("PATCH", { status: "active" }), ctx("S1"))],
     ["DELETE /api/sprints/[id]",  () => sprintRoute.DELETE(req("DELETE"), ctx("S1"))],
     ["GET comments",              () => commentsRoute.GET(req("GET"), ctx("t1"))],
@@ -199,6 +202,64 @@ describe("bulk planning (POST /api/tasks/plan)", () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     data.planTasks.mockRejectedValue(new Error("db exploded"));
     const res = await planRoute.POST(req("POST", { ids: ["t1"], sprint: "S1" }));
+    expect(res.status).toBe(500);
+    expect(JSON.stringify(await res.json())).not.toMatch(/exploded/);
+    spy.mockRestore();
+  });
+});
+
+describe("bulk edit (POST /api/tasks/bulk)", () => {
+  it.each([
+    ["empty ids",       { ids: [], set: { priority: "high" } }],
+    ["missing set",     { ids: ["t1"] }],
+    ["empty set",       { ids: ["t1"], set: {} }],
+    ["sprint in set",   { ids: ["t1"], set: { sprint: "S1" } }],
+    ["bad priority",    { ids: ["t1"], set: { priority: "asap" } }],
+  ])("%s → 400 before touching data", async (_name, body) => {
+    const res = await bulkRoute.POST(req("POST", body));
+    expect(res.status).toBe(400);
+    expect(data.editTasks).not.toHaveBeenCalled();
+  });
+
+  it("invalid JSON → 400", async () => {
+    expect((await bulkRoute.POST(req("POST", "{nope"))).status).toBe(400);
+  });
+
+  it("passes de-duplicated ids, the patch and the actor; any member may edit", async () => {
+    data.editTasks.mockResolvedValue({ ok: true, tasks: [{ id: "t1", priority: "high" }], changed: 1, reassigned: [] });
+    const res = await bulkRoute.POST(req("POST", { ids: ["t1", "t2", "t1"], set: { priority: "high", epic: null } }));
+    expect(res.status).toBe(200);
+    expect(data.editTasks).toHaveBeenCalledWith(["t1", "t2"], { priority: "high", epic: null }, "bob");
+    expect(await res.json()).toEqual({ tasks: [{ id: "t1", priority: "high" }], changed: 1 });
+    expect(data.notifyAssignee).not.toHaveBeenCalled();
+  });
+
+  it("notifies each reassigned task after the change", async () => {
+    const t1 = { id: "t1", assignee: "cleo" }, t2 = { id: "t2", assignee: "cleo" };
+    data.editTasks.mockResolvedValue({ ok: true, tasks: [t1, t2], changed: 2, reassigned: [t1, t2] });
+    await bulkRoute.POST(req("POST", { ids: ["t1", "t2"], set: { assignee: "cleo" } }));
+    expect(data.notifyAssignee).toHaveBeenCalledTimes(2);
+    expect(data.notifyAssignee).toHaveBeenCalledWith(t1, "bob");
+    expect(data.notifyAssignee).toHaveBeenCalledWith(t2, "bob");
+  });
+
+  it.each([
+    [{ ok: false, reason: "epic-not-found" },               400],
+    [{ ok: false, reason: "tasks-not-found", ids: ["t2"] }, 404],
+  ])("maps %o → %i", async (result, status) => {
+    data.editTasks.mockResolvedValue(result);
+    const res = await bulkRoute.POST(req("POST", { ids: ["t1", "t2"], set: { epic: "E1" } }));
+    expect(res.status).toBe(status);
+    const json = await res.json();
+    expect(typeof json.error).toBe("string");
+    if (result.reason === "tasks-not-found") expect(json.ids).toEqual(["t2"]);
+    expect(data.notifyAssignee).not.toHaveBeenCalled();
+  });
+
+  it("unexpected errors → 500 without internals", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    data.editTasks.mockRejectedValue(new Error("db exploded"));
+    const res = await bulkRoute.POST(req("POST", { ids: ["t1"], set: { priority: "low" } }));
     expect(res.status).toBe(500);
     expect(JSON.stringify(await res.json())).not.toMatch(/exploded/);
     spy.mockRestore();

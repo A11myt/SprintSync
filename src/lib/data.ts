@@ -12,6 +12,7 @@ import { computeBurndown, sprintDays, type Burndown } from "./burndown";
 import { buildSprintReport, parseSprintReport, type SprintReport } from "./sprint-report";
 import { restorePlacement } from "./archive";
 import { bulkPlanBlocker } from "./bulk-plan";
+import { bulkEditChanges, type BulkEditPatch } from "./bulk-edit";
 import { detachFromDeletedSprint, sprintDeleteBlocker } from "./sprint-delete";
 import { storedBoardSettings } from "./validation";
 
@@ -252,6 +253,58 @@ export async function planTasks(
       changed++;
     }
     return { ok: true, tasks: result, changed } as const;
+  }, { timeout: 20_000 }); // up to MAX_BULK_TASKS sequential updates
+}
+
+export type EditTasksResult =
+  | { ok: true; tasks: Task[]; changed: number; reassigned: Task[] }
+  | { ok: false; reason: "epic-not-found" }
+  | { ok: false; reason: "tasks-not-found"; ids: string[] };
+
+/**
+ * Sets priority/assignee/epic on several tasks in one transaction (all or
+ * nothing, like planTasks). Only actually changed fields are written and
+ * logged. `reassigned` lists the tasks whose assignee changed so the caller
+ * can notify the new assignees after the commit.
+ */
+export async function editTasks(
+  ids: string[],
+  set: BulkEditPatch,
+  actor: string | null = null,
+): Promise<EditTasksResult> {
+  return db.$transaction(async tx => {
+    if (set.epic) {
+      const epic = await tx.epic.findUnique({ where: { id: set.epic }, select: { id: true } });
+      if (!epic) return { ok: false, reason: "epic-not-found" } as const;
+    }
+
+    const rows  = await tx.task.findMany({ where: { id: { in: ids }, archived: false } });
+    const found = new Map(rows.map(r => [r.id, r]));
+    const missing = ids.filter(id => !found.has(id));
+    if (missing.length) return { ok: false, reason: "tasks-not-found", ids: missing } as const;
+
+    const result: Task[] = [];
+    const reassigned: Task[] = [];
+    let changed = 0;
+    for (const id of ids) {
+      const before = found.get(id)!;
+      const diff   = bulkEditChanges(toTask(before), set);
+      if (Object.keys(diff).length === 0) { result.push(toTask(before)); continue; }
+      const after = await tx.task.update({
+        where: { id },
+        data: {
+          ...(diff.priority !== undefined && { priority: diff.priority }),
+          ...(diff.assignee !== undefined && { assignee: diff.assignee ?? null }),
+          ...(diff.epic     !== undefined && { epicId:   diff.epic ?? null }),
+        },
+      });
+      await logChanges(tx, id, before, after, actor);
+      const task = toTask(after);
+      result.push(task);
+      if (diff.assignee !== undefined) reassigned.push(task);
+      changed++;
+    }
+    return { ok: true, tasks: result, changed, reassigned } as const;
   }, { timeout: 20_000 }); // up to MAX_BULK_TASKS sequential updates
 }
 
