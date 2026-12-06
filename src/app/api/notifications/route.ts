@@ -1,19 +1,30 @@
 /**
- * GET  /api/notifications       → Notifications for the current user (newest first)
+ * GET  /api/notifications                → Newest page of the current user's notifications
+ * GET  /api/notifications?before=<id>    → Next older page after that notification
+ * GET  /api/notifications?count=unread   → `{ unread: number }` (all, not just one page)
  * POST /api/notifications       → Mark as read: empty body = all, `{ ids: string[] }` = only those
  */
 import { NextRequest, NextResponse } from "next/server";
-import { getNotifications, markNotificationsRead } from "@/lib/data";
+import { countUnreadNotifications, getNotifications, markNotificationsRead } from "@/lib/data";
 import { auth } from "@/auth";
 import { errorResponse, invalid } from "@/lib/api";
-import { parseMarkRead } from "@/lib/notifications";
+import { parseMarkRead, parseNotificationQuery } from "@/lib/notifications";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     const session = await auth();
     if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-    return NextResponse.json(await getNotifications(session.user.name!));
+    const query = parseNotificationQuery(req.nextUrl.searchParams);
+    if (!query.ok) return invalid(query.errors);
+
+    const me = session.user.name!;
+    if (query.value.mode === "count") {
+      return NextResponse.json({ unread: await countUnreadNotifications(me) });
+    }
+    return NextResponse.json(
+      query.value.before ? await getNotifications(me, query.value.before) : await getNotifications(me),
+    );
   } catch (err) {
     return errorResponse(err);
   }

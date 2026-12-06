@@ -48,9 +48,10 @@ function NotificationBadge() {
 
   useEffect(() => {
     const load = () => {
-      fetch("/api/notifications")
+      // Counts all unread notifications, not only the newest page.
+      fetch("/api/notifications?count=unread")
         .then(r => r.json())
-        .then(data => Array.isArray(data) && setUnread(data.filter((n: any) => !n.read).length))
+        .then(data => typeof data?.unread === "number" && setUnread(data.unread))
         .catch(() => {});
     };
     load();

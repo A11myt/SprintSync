@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ASSIGNED_MESSAGE, assignmentNotification, commentNotifications, notificationKind, parseMarkRead,
+  parseNotificationQuery,
 } from "../notifications";
 
 const task = { id: "t1", title: "Fix login", assignee: "anna" };
@@ -9,7 +10,7 @@ describe("assignmentNotification", () => {
   it("notifies the assignee about who assigned the task", () => {
     expect(assignmentNotification(task, "jason")).toEqual({
       recipient: "anna", taskId: "t1", taskTitle: "Fix login",
-      commentAuthor: "jason", commentBody: ASSIGNED_MESSAGE,
+      commentAuthor: "jason", commentBody: ASSIGNED_MESSAGE, kind: "assigned",
     });
   });
 
@@ -30,8 +31,15 @@ describe("commentNotifications", () => {
     expect(drafts.map(d => d.recipient)).toEqual(["anna", "jason", "dan"]);
     expect(drafts[0]).toEqual({
       recipient: "anna", taskId: "t1", taskTitle: "Fix login",
-      commentAuthor: "cleo", commentBody: "@dan @anna please look",
+      commentAuthor: "cleo", commentBody: "@dan @anna please look", kind: "mention",
     });
+  });
+
+  it("stores the kind: mention for mentioned people, comment for the rest", () => {
+    const drafts = commentNotifications(t, "cleo", "@dan please look", users);
+    expect(drafts.map(d => [d.recipient, d.kind])).toEqual([
+      ["anna", "comment"], ["jason", "comment"], ["dan", "mention"],
+    ]);
   });
 
   it("never notifies the author, even when they mention themselves", () => {
@@ -62,6 +70,17 @@ describe("notificationKind", () => {
     expect(notificationKind({ commentBody: "mail anna@example.com" }, "anna", users)).toBe("comment");
   });
 
+  it("prefers the stored kind over the text", () => {
+    // The exact assignment text written as a comment is no longer misread.
+    expect(notificationKind({ commentBody: ASSIGNED_MESSAGE, kind: "comment" }, "anna", users)).toBe("comment");
+    expect(notificationKind({ commentBody: "no mention", kind: "mention" }, "anna", users)).toBe("mention");
+  });
+
+  it("derives the kind from the text for old rows (null or unknown kind)", () => {
+    expect(notificationKind({ commentBody: ASSIGNED_MESSAGE, kind: null }, "anna", users)).toBe("assigned");
+    expect(notificationKind({ commentBody: "ping @anna", kind: "bogus" }, "anna", users)).toBe("mention");
+  });
+
   it("falls back to comment without a recipient", () => {
     expect(notificationKind({ commentBody: "@anna" }, undefined, users)).toBe("comment");
   });
@@ -81,6 +100,28 @@ describe("parseMarkRead", () => {
   it("rejects bad shapes", () => {
     for (const body of [[], "x", 1, { ids: [] }, { ids: [""] }, { ids: "a" }, { ids: [1] }]) {
       expect(parseMarkRead(body).ok).toBe(false);
+    }
+  });
+});
+
+describe("parseNotificationQuery", () => {
+  const q = (s: string) => parseNotificationQuery(new URLSearchParams(s));
+
+  it("lists the newest page without parameters", () => {
+    expect(q("")).toEqual({ ok: true, value: { mode: "list", before: null } });
+  });
+
+  it("pages after a trimmed id", () => {
+    expect(q("before=%20n1%20")).toEqual({ ok: true, value: { mode: "list", before: "n1" } });
+  });
+
+  it("returns the unread count", () => {
+    expect(q("count=unread")).toEqual({ ok: true, value: { mode: "count" } });
+  });
+
+  it("rejects unknown counts, empty or overlong ids and mixed modes", () => {
+    for (const s of ["count=all", "count=", "before=", "before=%20", `before=${"x".repeat(101)}`, "count=unread&before=n1"]) {
+      expect(q(s).ok).toBe(false);
     }
   });
 });

@@ -6,7 +6,10 @@
 import type { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { epicIdBase, nextSprintId, uniqueEpicId } from "./ids";
-import { assignmentNotification, commentNotifications } from "./notifications";
+import {
+  NOTIFICATION_PAGE_SIZE, assignmentNotification, commentNotifications, isNotificationKind,
+  type NotificationKind,
+} from "./notifications";
 import { creationEvent, diffTask, snapshotFromRow, type TaskEventView } from "./activity";
 import { computeBurndown, sprintDays, type Burndown } from "./burndown";
 import { buildSprintReport, parseSprintReport, type SprintReport } from "./sprint-report";
@@ -63,6 +66,8 @@ export interface Notification {
   taskTitle:     string;
   commentAuthor: string;
   commentBody:   string;
+  /** Stored kind; null for old rows – use notificationKind() to read it. */
+  kind:          NotificationKind | null;
   read:          boolean;
   created:       string;
 }
@@ -546,18 +551,45 @@ function toNotification(r: any): Notification {
     taskTitle:     r.taskTitle,
     commentAuthor: r.commentAuthor,
     commentBody:   r.commentBody,
+    kind:          isNotificationKind(r.kind) ? r.kind : null,
     read:          r.read,
     created:       r.createdAt.toISOString(),
   };
 }
 
-export async function getNotifications(recipient: string): Promise<Notification[]> {
+/**
+ * One page of the recipient's notifications, newest first. With `before`
+ * (a notification id) the page continues after that one; an id that is
+ * unknown or belongs to someone else yields an empty page.
+ */
+export async function getNotifications(recipient: string, before?: string | null): Promise<Notification[]> {
+  let olderThan = {};
+  if (before) {
+    const cursor = await db.notification.findFirst({
+      where:  { id: before, recipient },
+      select: { id: true, createdAt: true },
+    });
+    if (!cursor) return [];
+    // (createdAt, id) is unique and matches the sort order, so rows with the
+    // same timestamp are neither skipped nor shown twice.
+    olderThan = {
+      OR: [
+        { createdAt: { lt: cursor.createdAt } },
+        { createdAt: cursor.createdAt, id: { lt: cursor.id } },
+      ],
+    };
+  }
   const rows = await db.notification.findMany({
-    where:   { recipient },
-    orderBy: { createdAt: "desc" },
-    take:    30,
+    where:   { recipient, ...olderThan },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take:    NOTIFICATION_PAGE_SIZE,
   });
   return rows.map(toNotification);
+}
+
+/** Unread notifications of the recipient – all of them, not just the newest page. */
+export async function countUnreadNotifications(recipient: string): Promise<number> {
+  return db.notification.count({ where: { recipient, read: false } });
 }
 
 /** Notifies the task's assignee that `actor` assigned it to them (no-op for self-assignment). */
