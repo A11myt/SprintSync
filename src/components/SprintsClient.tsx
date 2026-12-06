@@ -5,7 +5,8 @@ import { useSession } from "next-auth/react";
 import { canDelete } from "@/lib/permissions";
 import type { Sprint, Task, Epic, BoardSettings } from "@/lib/data";
 import type { SprintReport, SprintReportTask } from "@/lib/sprint-report";
-import { computeVelocity, planningHint, OVER_COMMIT_RATIO, UNDER_COMMIT_RATIO, type PlanningLevel } from "@/lib/velocity";
+import { computeVelocity } from "@/lib/velocity";
+import PlanningHintLine from "./PlanningHintLine";
 import BurndownChart from "./BurndownChart";
 import TaskDetailModal from "./TaskDetailModal";
 import VelocityChart from "./VelocityChart";
@@ -61,20 +62,6 @@ export function SprintReportPanel({ report }: { report: SprintReport }) {
     </div>
   );
 }
-
-const PLANNING_COLOR: Record<PlanningLevel, string> = {
-  over:    "text-orange",
-  ok:      "text-success",
-  under:   "text-muted",
-  unknown: "text-muted",
-};
-
-const PLANNING_NOTE: Record<PlanningLevel, string> = {
-  over:    "more than the team usually completes",
-  ok:      "in line with recent sprints",
-  under:   "room for more",
-  unknown: "",
-};
 
 function daysLeft(endDate: string) {
   return Math.ceil((new Date(endDate).getTime() - Date.now()) / 86_400_000);
@@ -494,18 +481,9 @@ export default function SprintsClient({ initialSprints, tasks: initialTasks, epi
               </div>
 
               {/* Planning hint: planned points vs. recent velocity */}
-              {showStoryPoints && sprint.status !== "closed" && velocity.entries.length > 0 && (() => {
-                const hint = planningHint(stats.points, velocity);
-                return (
-                  <div
-                    className={`text-xs mb-3 ${PLANNING_COLOR[hint.level]}`}
-                    title={`Flagged above ${Math.round(OVER_COMMIT_RATIO * 100)}% or below ${Math.round(UNDER_COMMIT_RATIO * 100)}% of the average completed points.`}
-                  >
-                    {hint.text}
-                    {PLANNING_NOTE[hint.level] && <span className="text-dim"> · {PLANNING_NOTE[hint.level]}</span>}
-                  </div>
-                );
-              })()}
+              {showStoryPoints && sprint.status !== "closed" && velocity.entries.length > 0 && (
+                <PlanningHintLine planned={stats.points} velocity={velocity} className="text-xs mb-3" />
+              )}
 
               {/* Actions */}
               <div className="flex gap-1.5 flex-wrap">

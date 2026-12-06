@@ -8,6 +8,7 @@ Schlankes, selbst gehostetes Sprint-Board für kleine Teams – mit Zwei-Wege-Sy
 - **Board** (Kanban: backlog → todo → in-progress → review → done)
 - **Filter** in Board und Backlog nach Epic, Priorität und Tag (merkt sich die letzte Auswahl); Tags erscheinen als Chips auf Karten/Zeilen, Klick auf einen Chip filtert danach
 - **Backlog**, **Sprints** (planen, aktivieren, abschließen, geplante Sprints löschen) und **Epics**
+  - Sprint-Planung direkt im Backlog: Spalte „Sprint“ weist einen Task per Auswahl einem aktiven/geplanten Sprint zu (Status bleibt `backlog`, wie im Task-Dialog); Filter „Sprint“ (alle / ohne Sprint / ein Sprint) zeigt für den gewählten Sprint den Planungshinweis „Planned X pts · Ø Y pts“ (alle Tasks des Sprints, auch bereits gestartete)
   - Epics löschen (nur Admin, `DELETE /api/epics/[id]`) geht, sobald kein aktiver Task mehr daran hängt (sonst `409`); archivierte Tasks verlieren dabei die Epic-Zuordnung.
   - Sprints löschen geht nur bei Status `planned` und mit Recht Admin oder `canDelete` (`DELETE /api/sprints/[id]`). Offene Tasks des Sprints kommen in den Backlog, erledigte behalten ihren Status. Aktive Sprints werden abgeschlossen, geschlossene bleiben wegen Bericht und Velocity erhalten.
 - **Archiv** (`/archive`): archivierte Tasks durchsuchen und wiederherstellen (Recht wie Archivieren: Admin oder `canDelete`). Tasks eines geschlossenen Sprints kommen dabei ohne Sprint in den Backlog.
@@ -17,7 +18,7 @@ Schlankes, selbst gehostetes Sprint-Board für kleine Teams – mit Zwei-Wege-Sy
   - **@Mentions**: `@username` benachrichtigt die erwähnte Person (nur existierende Usernamen, auch mit Leerzeichen; längster Treffer gewinnt, E-Mail-Adressen zählen nicht). Im Task-Dialog schlägt `@` passende Namen vor (↑/↓, Enter/Tab, Esc); Erwähnungen werden hervorgehoben. Logik in `src/lib/mentions.ts`.
 - **Benachrichtigung bei Zuweisung** einer Aufgabe (außer bei Selbstzuweisung)
 - **Command Palette** (`Ctrl/Cmd + K`)
-- **Benutzerverwaltung**: erster User wird Admin (`/setup`), weitere per Einladungslink; Rollen `admin`/`member`, Zusatzrecht `canDelete`; Rechteänderungen und Löschungen wirken sofort (Rolle wird bei jeder Session-Prüfung aus der DB gelesen)
+- **Benutzerverwaltung**: erster User wird Admin (`/setup`, auch bei parallelen Anfragen genau einer), weitere per Einladungslink; Rollen `admin`/`member`, Zusatzrecht `canDelete`; Rechteänderungen und Löschungen wirken sofort (Rolle wird bei jeder Session-Prüfung aus der DB gelesen)
 - **Obsidian-Sync** über `GET/POST /api/sync` (API-Key)
 
 ## Stack
@@ -78,7 +79,7 @@ gespeichert – aus der UI (eingeloggter User), beim Sprint-Abschluss und aus de
 | **Verlauf** eines Tasks | Task-Dialog → „History“ (`GET /api/tasks/[id]/activity`) | `TaskEvent` |
 | **Burndown** | Dashboard (aktiver Sprint), Sprint-Bericht | Ereignisse rückwärts abgespielt (`src/lib/burndown.ts`); Sprints, die vor dem Protokoll begannen, sind als „approximate“ markiert |
 | **Sprint-Bericht** | Sprints → „Report“ bei geschlossenen Sprints (`GET /api/sprints/[id]/report`) | Snapshot beim Schließen (`SprintReport`): zugesagt, erledigt, Scope-Änderung, übertragen, Burndown |
-| **Velocity** + Planungshinweis | Sprints-Seite (nur mit Story Points) | Ø erledigter Punkte der letzten 3 Berichte (`src/lib/velocity.ts`); „Planned X pts · Ø Y pts“ je geplantem/aktivem Sprint, orange ab > 120 % |
+| **Velocity** + Planungshinweis | Sprints-Seite und Backlog mit Sprint-Filter (nur mit Story Points) | Ø erledigter Punkte der letzten 3 Berichte (`src/lib/velocity.ts`); „Planned X pts · Ø Y pts“ je geplantem/aktivem Sprint, orange ab > 120 % |
 
 Berichte entstehen beim Schließen in der UI und – wenn der Vault einen Sprint auf `closed` setzt – nach dem Sync
 (Akteur `obsidian-sync`; ein vorhandener Bericht wird nicht überschrieben). Sprints, die vor dieser Funktion

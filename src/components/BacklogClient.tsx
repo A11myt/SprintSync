@@ -1,17 +1,23 @@
 "use client";
 
-import { useState, useCallback, useEffect } from "react";
-import type { Task, Sprint, Epic } from "@/lib/data";
+import { useState, useCallback, useEffect, useMemo } from "react";
+import type { Task, Sprint, Epic, BoardSettings } from "@/lib/data";
+import type { SprintReport } from "@/lib/sprint-report";
+import { computeVelocity } from "@/lib/velocity";
+import { matchesSprintFilter, plannableSprints, plannedPoints, NO_SPRINT } from "@/lib/backlog-plan";
 import { usePersistentFilter } from "@/hooks/usePersistentFilter";
 import { collectTags, matchesTag, normalizeTag, parseTagInput } from "@/lib/tags";
 import TaskDetailModal from "@/components/TaskDetailModal";
 import TagChips from "@/components/TagChips";
+import PlanningHintLine from "@/components/PlanningHintLine";
 
 interface Props {
   initialTasks: Task[];
   sprints: Sprint[];
   epics: Epic[];
   users: string[];
+  boardSettings?: BoardSettings;
+  reports?: Record<string, SprintReport>;
 }
 
 // ─── New Task Modal ────────────────────────────────────────────
@@ -140,16 +146,25 @@ function NewTaskModal({
 
 // ─── Main Backlog Client ───────────────────────────────────────
 
-export default function BacklogClient({ initialTasks, sprints, epics, users }: Props) {
+export default function BacklogClient({ initialTasks, sprints, epics, users, boardSettings, reports }: Props) {
+  const showStoryPoints = boardSettings?.showStoryPoints ?? true;
   const [tasks, setTasks]       = useState<Task[]>(initialTasks);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [showNew, setShowNew]   = useState(false);
+  const [planError, setPlanError] = useState("");
 
   const [filterEpic,     setFilterEpic]     = usePersistentFilter("backlog_filterEpic");
   const [filterPriority, setFilterPriority] = usePersistentFilter("backlog_filterPriority");
   const [filterTag,      setFilterTag]      = usePersistentFilter("backlog_filterTag");
+  const [filterSprint,   setFilterSprint]   = usePersistentFilter("backlog_filterSprint");
 
-  const epicMap = Object.fromEntries(epics.map(e => [e.id, e]));
+  const epicMap   = Object.fromEntries(epics.map(e => [e.id, e]));
+  const sprintMap = Object.fromEntries(sprints.map(s => [s.id, s]));
+  const plannable = useMemo(() => plannableSprints(sprints), [sprints]);
+  const velocity  = useMemo(() => computeVelocity(Object.values(reports ?? {})), [reports]);
+
+  // A persisted filter may point at a sprint that was closed/deleted meanwhile.
+  const selectedSprint = filterSprint && filterSprint !== NO_SPRINT ? sprintMap[filterSprint] : undefined;
 
   const allTags = collectTags(tasks.filter(t => t.status === "backlog"));
 
@@ -158,6 +173,7 @@ export default function BacklogClient({ initialTasks, sprints, epics, users }: P
     if (filterEpic     && t.epic     !== filterEpic)     return false;
     if (filterPriority && t.priority !== filterPriority) return false;
     if (!matchesTag(t, filterTag))                     return false;
+    if (!matchesSprintFilter(t, filterSprint))         return false;
     return true;
   });
 
@@ -169,6 +185,31 @@ export default function BacklogClient({ initialTasks, sprints, epics, users }: P
     setTasks(prev => [task, ...prev]);
   }, []);
 
+  // Quick planning: move a backlog task into a sprint (or out of it) without
+  // opening the dialog. Optimistic; rolled back if the server refuses.
+  const handlePlan = useCallback(async (task: Task, sprintId: string) => {
+    const next = sprintId || undefined;
+    if (next === task.sprint) return;
+    setPlanError("");
+    setTasks(prev => prev.map(t => t.id === task.id ? { ...t, sprint: next } : t));
+
+    const res = await fetch(`/api/tasks/${task.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      // null (not undefined) clears the sprint – see CLAUDE.md
+      body: JSON.stringify({ sprint: sprintId || null }),
+    }).catch(() => null);
+
+    if (res?.ok) {
+      const updated: Task = await res.json();
+      setTasks(prev => prev.map(t => t.id === updated.id ? updated : t));
+      return;
+    }
+    const json = res ? await res.json().catch(() => ({})) : {};
+    setPlanError(`Could not plan "${task.title}": ${json.error ?? "network error"}`);
+    setTasks(prev => prev.map(t => t.id === task.id ? { ...t, sprint: task.sprint } : t));
+  }, []);
+
   // Triggered by AppLayout's keyboard shortcut
   useEffect(() => {
     const h = () => setShowNew(true);
@@ -176,7 +217,7 @@ export default function BacklogClient({ initialTasks, sprints, epics, users }: P
     return () => window.removeEventListener("vaultboard:new-task", h);
   }, []);
 
-  const hasFilter = filterEpic || filterPriority || filterTag;
+  const hasFilter = filterEpic || filterPriority || filterTag || filterSprint;
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
@@ -230,10 +271,25 @@ export default function BacklogClient({ initialTasks, sprints, epics, users }: P
             )}
           </select>
         )}
+        <select
+          value={filterSprint}
+          onChange={e => setFilterSprint(e.target.value)}
+          className="field-input py-1 text-2xs w-32"
+          aria-label="Filter by sprint"
+        >
+          <option value="">All Sprints</option>
+          <option value={NO_SPRINT}>No sprint</option>
+          {plannable.map(s => (
+            <option key={s.id} value={s.id}>{s.title}{s.status === "active" ? " ●" : ""}</option>
+          ))}
+          {selectedSprint && selectedSprint.status === "closed" && (
+            <option value={selectedSprint.id}>{selectedSprint.title} (closed)</option>
+          )}
+        </select>
         {hasFilter && (
           <button
             className="btn-ghost py-1 text-2xs"
-            onClick={() => { setFilterEpic(""); setFilterPriority(""); setFilterTag(""); }}
+            onClick={() => { setFilterEpic(""); setFilterPriority(""); setFilterTag(""); setFilterSprint(""); }}
           >
             ✕ Reset
           </button>
@@ -242,6 +298,22 @@ export default function BacklogClient({ initialTasks, sprints, epics, users }: P
           <kbd className="bg-surface border border-secondary px-1 rounded-[2px]">n</kbd> New Task
         </span>
       </div>
+
+      {/* Planning hint for the filtered sprint: all its tasks, not only the backlog ones */}
+      {selectedSprint && selectedSprint.status !== "closed" && showStoryPoints && (
+        <div className="flex items-center gap-2 px-5 py-1.5 border-b border-secondary bg-surface shrink-0 text-2xs">
+          <span className="text-dim">{selectedSprint.title}</span>
+          {velocity.entries.length > 0
+            ? <PlanningHintLine planned={plannedPoints(tasks, selectedSprint.id)} velocity={velocity} />
+            : <span className="text-muted">Planned {plannedPoints(tasks, selectedSprint.id)} pts · no velocity yet</span>}
+        </div>
+      )}
+      {planError && (
+        <div className="flex items-center justify-between px-5 py-1.5 border-b border-secondary shrink-0">
+          <span className="form-error">{planError}</span>
+          <button className="btn-ghost py-0.5 text-2xs" onClick={() => setPlanError("")}>✕</button>
+        </div>
+      )}
 
       {/* Table */}
       <div className="flex-1 overflow-y-auto">
@@ -260,6 +332,7 @@ export default function BacklogClient({ initialTasks, sprints, epics, users }: P
                 <th className="label text-left px-5 py-2 font-normal w-full">Title</th>
                 <th className="label text-left px-3 py-2 font-normal whitespace-nowrap">Prio</th>
                 <th className="label text-left px-3 py-2 font-normal whitespace-nowrap hidden sm:table-cell">Epic</th>
+                <th className="label text-left px-3 py-2 font-normal whitespace-nowrap hidden sm:table-cell">Sprint</th>
                 <th className="label text-left px-3 py-2 font-normal whitespace-nowrap hidden md:table-cell">Assignee</th>
                 <th className="label text-left px-3 py-2 font-normal whitespace-nowrap hidden md:table-cell">Points</th>
                 <th className="label text-left px-3 py-2 font-normal whitespace-nowrap hidden md:table-cell">Due</th>
@@ -291,6 +364,25 @@ export default function BacklogClient({ initialTasks, sprints, epics, users }: P
                       ) : (
                         <span className="text-dim text-2xs">—</span>
                       )}
+                    </td>
+                    <td className="px-3 py-2 hidden sm:table-cell" onClick={e => e.stopPropagation()}>
+                      <select
+                        value={task.sprint ?? ""}
+                        onChange={e => handlePlan(task, e.target.value)}
+                        className="field-input py-0.5 text-2xs w-28"
+                        aria-label={`Sprint for ${task.title}`}
+                      >
+                        <option value="">—</option>
+                        {plannable.map(s => (
+                          <option key={s.id} value={s.id}>{s.title}{s.status === "active" ? " ●" : ""}</option>
+                        ))}
+                        {task.sprint && !plannable.some(s => s.id === task.sprint) && (
+                          <option value={task.sprint}>
+                            {sprintMap[task.sprint]?.title ?? task.sprint}
+                            {sprintMap[task.sprint]?.status === "closed" ? " (closed)" : ""}
+                          </option>
+                        )}
+                      </select>
                     </td>
                     <td className="px-3 py-2.5 hidden md:table-cell">
                       {task.assignee
