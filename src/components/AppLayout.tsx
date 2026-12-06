@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
 import CommandPalette from "@/components/CommandPalette";
+import { NOTIFICATIONS_CHANGED_EVENT } from "@/lib/notifications";
 
 const nav = [
   { href: "/",        label: "Dashboard", icon: "◈" },
@@ -54,7 +55,12 @@ function NotificationBadge() {
     };
     load();
     const id = setInterval(load, 30_000);
-    return () => clearInterval(id);
+    // The notifications page announces read changes so the count updates at once.
+    window.addEventListener(NOTIFICATIONS_CHANGED_EVENT, load);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener(NOTIFICATIONS_CHANGED_EVENT, load);
+    };
   }, []);
 
   return (
