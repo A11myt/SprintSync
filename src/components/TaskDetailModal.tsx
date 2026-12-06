@@ -71,8 +71,12 @@ export default function TaskDetailModal({
 
   useEffect(() => {
     fetch(`/api/tasks/${taskId}`)
-      .then(r => r.json())
-      .then(t => { setTask(t); setLoading(false); })
+      .then(async r => {
+        // 404: archived or deleted meanwhile (e.g. opened from a notification).
+        if (r.ok) setTask(await r.json());
+        else setError(r.status === 404 ? "This task was archived or deleted." : "Failed to load task");
+        setLoading(false);
+      })
       .catch(() => { setError("Failed to load task"); setLoading(false); });
 
     fetch(`/api/tasks/${taskId}/comments`)
@@ -201,6 +205,10 @@ export default function TaskDetailModal({
           <div className="py-8 text-center text-xs text-muted">Loading…</div>
         )}
 
+        {!loading && !task && (
+          <div className="py-8 text-center text-xs text-muted">{error || "Task not found."}</div>
+        )}
+
         {/* ── View mode ── */}
         {!loading && task && !isEditing && (
           <div className="flex flex-col gap-3">
@@ -239,7 +247,7 @@ export default function TaskDetailModal({
                   </div>
                   <p className="text-xs text-muted leading-relaxed whitespace-pre-wrap">
                     {splitMentions(c.body, users).map((seg, i) => seg.mention ? (
-                      <span key={i} className="font-medium text-accent">{seg.text}</span>
+                      <span key={i} className="font-medium text-primary">{seg.text}</span>
                     ) : seg.text)}
                   </p>
                 </div>
