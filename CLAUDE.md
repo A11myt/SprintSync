@@ -20,6 +20,6 @@ npm test
 AUTH_SECRET=dummy npm run build
 ```
 
-Die Verdrahtung der API-Routen (Session, Rechte, Validierung, Fehler-Mapping) prüfen `src/app/api/__tests__/routes.test.ts` (Tasks, Sprints, Kommentare, Notifications) und `admin-routes.test.ts` (Epics, Users, Invites, Setup, Settings, Sync; mockt zusätzlich `@/lib/db`) mit gemockter Session/Datenschicht – neue Routen dort mit abdecken.
+Die Verdrahtung der API-Routen (Session, Rechte, Validierung, Fehler-Mapping) prüfen `src/app/api/__tests__/routes.test.ts` (Tasks inkl. Bulk-Planung, Sprints, Kommentare, Notifications) und `admin-routes.test.ts` (Epics, Users, Invites, Setup, Settings, Sync; mockt zusätzlich `@/lib/db`) mit gemockter Session/Datenschicht – neue Routen dort mit abdecken.
 
 Nicht abgedeckt: Alles, was eine echte PostgreSQL-DB braucht (Prisma-Queries in `data.ts`, Login, UI-Flows). Dafür gibt es noch keine Test-DB/E2E-Setup – siehe `docs/ROADMAP.md`.

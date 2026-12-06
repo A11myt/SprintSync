@@ -11,6 +11,7 @@ import { creationEvent, diffTask, snapshotFromRow, type TaskEventView } from "./
 import { computeBurndown, sprintDays, type Burndown } from "./burndown";
 import { buildSprintReport, parseSprintReport, type SprintReport } from "./sprint-report";
 import { restorePlacement } from "./archive";
+import { bulkPlanBlocker } from "./bulk-plan";
 import { detachFromDeletedSprint, sprintDeleteBlocker } from "./sprint-delete";
 import { storedBoardSettings } from "./validation";
 
@@ -208,6 +209,50 @@ export async function updateTask(
     return after;
   });
   return toTask(row);
+}
+
+export type PlanTasksResult =
+  | { ok: true; tasks: Task[]; changed: number }
+  | { ok: false; reason: "sprint-not-found" }
+  | { ok: false; reason: "tasks-not-found"; ids: string[] }
+  | { ok: false; reason: "blocked"; message: string };
+
+/**
+ * Moves several tasks into `sprintId` (null = out of their sprint) in one
+ * transaction: either all of them move or none. Only the sprint changes
+ * (status stays, same as the single PATCH); every actual change is logged.
+ * Missing or archived tasks fail the whole request.
+ */
+export async function planTasks(
+  ids: string[],
+  sprintId: string | null,
+  actor: string | null = null,
+): Promise<PlanTasksResult> {
+  return db.$transaction(async tx => {
+    if (sprintId) {
+      const sprint = await tx.sprint.findUnique({ where: { id: sprintId }, select: { status: true } });
+      if (!sprint) return { ok: false, reason: "sprint-not-found" } as const;
+      const blocker = bulkPlanBlocker(sprint.status as Sprint["status"]);
+      if (blocker) return { ok: false, reason: "blocked", message: blocker } as const;
+    }
+
+    const rows  = await tx.task.findMany({ where: { id: { in: ids }, archived: false } });
+    const found = new Map(rows.map(r => [r.id, r]));
+    const missing = ids.filter(id => !found.has(id));
+    if (missing.length) return { ok: false, reason: "tasks-not-found", ids: missing } as const;
+
+    const result: Task[] = [];
+    let changed = 0;
+    for (const id of ids) {
+      const before = found.get(id)!;
+      if (before.sprintId === sprintId) { result.push(toTask(before)); continue; }
+      const after = await tx.task.update({ where: { id }, data: { sprintId } });
+      await logChanges(tx, id, before, after, actor);
+      result.push(toTask(after));
+      changed++;
+    }
+    return { ok: true, tasks: result, changed } as const;
+  }, { timeout: 20_000 }); // up to MAX_BULK_TASKS sequential updates
 }
 
 /** Archives (soft-deletes) a task and logs it. */

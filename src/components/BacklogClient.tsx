@@ -1,10 +1,11 @@
 "use client";
 
-import { useState, useCallback, useEffect, useMemo } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import type { Task, Sprint, Epic, BoardSettings } from "@/lib/data";
 import type { SprintReport } from "@/lib/sprint-report";
 import { computeVelocity } from "@/lib/velocity";
 import { matchesSprintFilter, plannableSprints, plannedPoints, NO_SPRINT } from "@/lib/backlog-plan";
+import { pruneSelected, selectionState, toggleSelected } from "@/lib/bulk-plan";
 import { usePersistentFilter } from "@/hooks/usePersistentFilter";
 import { collectTags, matchesTag, normalizeTag, parseTagInput } from "@/lib/tags";
 import TaskDetailModal from "@/components/TaskDetailModal";
@@ -152,6 +153,9 @@ export default function BacklogClient({ initialTasks, sprints, epics, users, boa
   const [detailId, setDetailId] = useState<string | null>(null);
   const [showNew, setShowNew]   = useState(false);
   const [planError, setPlanError] = useState("");
+  const [selected, setSelected]   = useState<ReadonlySet<string>>(() => new Set());
+  const [bulkBusy, setBulkBusy]   = useState(false);
+  const selectAllRef = useRef<HTMLInputElement>(null);
 
   const [filterEpic,     setFilterEpic]     = usePersistentFilter("backlog_filterEpic");
   const [filterPriority, setFilterPriority] = usePersistentFilter("backlog_filterPriority");
@@ -176,6 +180,20 @@ export default function BacklogClient({ initialTasks, sprints, epics, users, boa
     if (!matchesSprintFilter(t, filterSprint))         return false;
     return true;
   });
+
+  // Selection only ever covers visible rows: drop ids hidden by a filter
+  // change or tasks that left the backlog.
+  const visibleIds = filteredTasks.map(t => t.id);
+  const visibleKey = visibleIds.join("\n");
+  useEffect(() => {
+    setSelected(prev => pruneSelected(prev, visibleKey ? visibleKey.split("\n") : []));
+  }, [visibleKey]);
+
+  const selState = selectionState(selected, visibleIds);
+  useEffect(() => {
+    if (selectAllRef.current) selectAllRef.current.indeterminate = selState === "some";
+  }, [selState]);
+  const selectedPoints = filteredTasks.reduce((sum, t) => sum + (selected.has(t.id) ? t.estimate ?? 0 : 0), 0);
 
   const handleTaskSaved = useCallback((updated: Task) => {
     setTasks(prev => prev.map(t => t.id === updated.id ? updated : t));
@@ -209,6 +227,36 @@ export default function BacklogClient({ initialTasks, sprints, epics, users, boa
     setPlanError(`Could not plan "${task.title}": ${json.error ?? "network error"}`);
     setTasks(prev => prev.map(t => t.id === task.id ? { ...t, sprint: task.sprint } : t));
   }, []);
+
+  // Bulk planning: all selected tasks into one sprint (or out of it) in a
+  // single all-or-nothing request. Optimistic; rolled back on failure.
+  const handleBulkPlan = useCallback(async (sprintId: string) => {
+    const ids = [...selected];
+    if (ids.length === 0) return;
+    const next = sprintId || undefined;
+    const previous = new Map(tasks.filter(t => selected.has(t.id)).map(t => [t.id, t.sprint]));
+    setPlanError("");
+    setBulkBusy(true);
+    setTasks(prev => prev.map(t => previous.has(t.id) ? { ...t, sprint: next } : t));
+
+    const res = await fetch("/api/tasks/plan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids, sprint: sprintId || null }),
+    }).catch(() => null);
+    setBulkBusy(false);
+
+    if (res?.ok) {
+      const json: { tasks: Task[] } = await res.json();
+      const byId = new Map(json.tasks.map(t => [t.id, t]));
+      setTasks(prev => prev.map(t => byId.get(t.id) ?? t));
+      setSelected(new Set());
+      return;
+    }
+    const json = res ? await res.json().catch(() => ({})) : {};
+    setPlanError(`Could not plan ${ids.length} task${ids.length === 1 ? "" : "s"}: ${json.error ?? "network error"}`);
+    setTasks(prev => prev.map(t => previous.has(t.id) ? { ...t, sprint: previous.get(t.id) } : t));
+  }, [selected, tasks]);
 
   // Triggered by AppLayout's keyboard shortcut
   useEffect(() => {
@@ -308,6 +356,28 @@ export default function BacklogClient({ initialTasks, sprints, epics, users, boa
             : <span className="text-muted">Planned {plannedPoints(tasks, selectedSprint.id)} pts · no velocity yet</span>}
         </div>
       )}
+      {selected.size > 0 && (
+        <div className="flex items-center gap-2 px-5 py-1.5 border-b border-secondary bg-surface shrink-0 text-2xs">
+          <span className="text-ink whitespace-nowrap">{selected.size} selected</span>
+          {showStoryPoints && <span className="text-muted whitespace-nowrap">· {selectedPoints} pts</span>}
+          <select
+            value=""
+            disabled={bulkBusy}
+            onChange={e => handleBulkPlan(e.target.value === NO_SPRINT ? "" : e.target.value)}
+            className="field-input py-0.5 text-2xs w-40 min-w-0 ml-1"
+            aria-label="Plan selected tasks into sprint"
+          >
+            <option value="" disabled>Plan into sprint…</option>
+            {plannable.map(s => (
+              <option key={s.id} value={s.id}>{s.title}{s.status === "active" ? " ●" : ""}</option>
+            ))}
+            <option value={NO_SPRINT}>— remove from sprint —</option>
+          </select>
+          <button className="btn-ghost py-0.5 text-2xs ml-auto whitespace-nowrap" onClick={() => setSelected(new Set())}>
+            Clear
+          </button>
+        </div>
+      )}
       {planError && (
         <div className="flex items-center justify-between px-5 py-1.5 border-b border-secondary shrink-0">
           <span className="form-error">{planError}</span>
@@ -329,7 +399,17 @@ export default function BacklogClient({ initialTasks, sprints, epics, users, boa
           <table className="w-full border-collapse">
             <thead>
               <tr className="border-b border-secondary bg-surface sticky top-0">
-                <th className="label text-left px-5 py-2 font-normal w-full">Title</th>
+                <th className="pl-5 pr-1 py-2 w-px">
+                  <input
+                    ref={selectAllRef}
+                    type="checkbox"
+                    checked={selState === "all"}
+                    onChange={() => setSelected(selState === "all" ? new Set() : new Set(visibleIds))}
+                    aria-label="Select all visible tasks"
+                    className="cursor-pointer align-middle"
+                  />
+                </th>
+                <th className="label text-left px-3 py-2 font-normal w-full">Title</th>
                 <th className="label text-left px-3 py-2 font-normal whitespace-nowrap">Prio</th>
                 <th className="label text-left px-3 py-2 font-normal whitespace-nowrap hidden sm:table-cell">Epic</th>
                 <th className="label text-left px-3 py-2 font-normal whitespace-nowrap hidden sm:table-cell">Sprint</th>
@@ -342,14 +422,24 @@ export default function BacklogClient({ initialTasks, sprints, epics, users, boa
             <tbody>
               {filteredTasks.map(task => {
                 const epic = task.epic ? epicMap[task.epic] : null;
+                const isSelected = selected.has(task.id);
                 return (
                   <tr
                     key={task.id}
-                    className="border-b border-secondary hover:bg-surface
-                               transition-colors duration-75 cursor-pointer"
+                    className={`border-b border-secondary hover:bg-surface
+                               transition-colors duration-75 cursor-pointer${isSelected ? " bg-surface" : ""}`}
                     onClick={() => setDetailId(task.id)}
                   >
-                    <td className="px-5 py-2.5">
+                    <td className="pl-5 pr-1 py-2.5" onClick={e => e.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => setSelected(prev => toggleSelected(prev, task.id))}
+                        aria-label={`Select ${task.title}`}
+                        className="cursor-pointer align-middle"
+                      />
+                    </td>
+                    <td className="px-3 py-2.5">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-base">{task.title}</span>
                         <TagChips tags={task.tags} activeTag={filterTag} onSelect={setFilterTag} />
