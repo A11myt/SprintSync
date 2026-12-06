@@ -21,13 +21,14 @@ Stand: 2026-12-06. Priorität: **P1** = bald, **P2** = mittelfristig, **P3** = I
 | P3 | Obsidian-Sync: Verhalten bei Upsert eines archivierten Tasks klären/dokumentieren |
 | P3 | Mentions: Hervorhebung auch auf der Notifications-Seite; Notification-Text „mentioned you“ statt Kommentartext (hängt am `kind`-Punkt oben) |
 | P3 | Velocity nach Anzahl Tasks für Teams ohne Story Points |
-| P3 | Backlog: Drag & Drop in einen Sprint; Mehrfachauswahl auch für Tags (hinzufügen/entfernen) und Archivieren (braucht `canDelete`) |
+| P3 | Backlog: Drag & Drop in einen Sprint; Mehrfachauswahl auch auf dem Board bzw. im Archiv (mehrere wiederherstellen) |
 | P3 | Aufbewahrung des Aktivitätsprotokolls (aktuell unbegrenzt) |
 | P3 | Epics löschen mit Recht `canDelete` statt nur Admin (wie Sprints/Archiv) – Produktentscheidung, siehe TODO-Jason |
 | P3 | Obsidian-Plugin im selben Repo/Monorepo dokumentieren und versionieren |
 
 ## Erledigt
 
+- 2026-12-06: Backlog-Mehrfachauswahl: Tags hinzufügen/entfernen (`addTags`/`removeTags` in `POST /api/tasks/bulk`, Regel `editTagList` in `src/lib/bulk-edit.ts`) und mehrere Tasks archivieren (`POST /api/tasks/archive`, Admin/`canDelete`, alles oder nichts)
 - 2026-12-06: Backlog-Mehrfachauswahl auch für Priorität, Assignee und Epic (`POST /api/tasks/bulk`, eine Transaktion, Regeln in `src/lib/bulk-edit.ts`)
 - 2026-12-06: Backlog-Mehrfachauswahl: mehrere Tasks auf einmal in einen Sprint einplanen/herausnehmen (`POST /api/tasks/plan`, eine Transaktion, Regeln in `src/lib/bulk-plan.ts`)
 - 2026-12-05: Sprint-Planung im Backlog (Sprint-Spalte mit Schnellzuweisung, Sprint-Filter, Velocity-Planungshinweis; reine Logik in `src/lib/backlog-plan.ts`); `/api/setup` legt auch bei parallelen Requests nur einen Admin an (serialisierbare Transaktion)
