@@ -21,6 +21,8 @@ interface Props {
   users: string[];
   boardSettings?: BoardSettings;
   reports?: Record<string, SprintReport>;
+  /** Admin or `canDelete`: shows "Archive" in the bulk bar. */
+  canArchive?: boolean;
 }
 
 // ─── New Task Modal ────────────────────────────────────────────
@@ -153,7 +155,7 @@ function NewTaskModal({
 const CLEAR = " clear";
 const PRIORITY_LABEL: Record<Priority, string> = { low: "Low", medium: "Medium", high: "High", urgent: "Urgent" };
 
-export default function BacklogClient({ initialTasks, sprints, epics, users, boardSettings, reports }: Props) {
+export default function BacklogClient({ initialTasks, sprints, epics, users, boardSettings, reports, canArchive = false }: Props) {
   const showStoryPoints = boardSettings?.showStoryPoints ?? true;
   const [tasks, setTasks]       = useState<Task[]>(initialTasks);
   const [detailId, setDetailId] = useState<string | null>(null);
@@ -161,6 +163,7 @@ export default function BacklogClient({ initialTasks, sprints, epics, users, boa
   const [planError, setPlanError] = useState("");
   const [selected, setSelected]   = useState<ReadonlySet<string>>(() => new Set());
   const [bulkBusy, setBulkBusy]   = useState(false);
+  const [bulkTag, setBulkTag]     = useState("");
   const selectAllRef = useRef<HTMLInputElement>(null);
 
   const [filterEpic,     setFilterEpic]     = usePersistentFilter("backlog_filterEpic");
@@ -200,6 +203,8 @@ export default function BacklogClient({ initialTasks, sprints, epics, users, boa
     if (selectAllRef.current) selectAllRef.current.indeterminate = selState === "some";
   }, [selState]);
   const selectedPoints = filteredTasks.reduce((sum, t) => sum + (selected.has(t.id) ? t.estimate ?? 0 : 0), 0);
+  // Tags carried by at least one selected task – the "Remove tag…" options.
+  const selectedTags   = collectTags(filteredTasks.filter(t => selected.has(t.id)));
 
   const handleTaskSaved = useCallback((updated: Task) => {
     setTasks(prev => prev.map(t => t.id === updated.id ? updated : t));
@@ -291,6 +296,41 @@ export default function BacklogClient({ initialTasks, sprints, epics, users, boa
     const json = res ? await res.json().catch(() => ({})) : {};
     setPlanError(`Could not update ${ids.length} task${ids.length === 1 ? "" : "s"}: ${json.error ?? "network error"}`);
     setTasks(prev => prev.map(t => previous.get(t.id) ?? t));
+  }, [selected, tasks]);
+
+  const handleBulkAddTag = useCallback(() => {
+    const add = parseTagInput(bulkTag);
+    if (add.length === 0) return;
+    setBulkTag("");
+    handleBulkEdit({ addTags: add });
+  }, [bulkTag, handleBulkEdit]);
+
+  // Bulk archive (admin / canDelete). Removed optimistically, put back on failure.
+  const handleBulkArchive = useCallback(async () => {
+    const ids = [...selected];
+    if (ids.length === 0) return;
+    if (!confirm(`Archive ${ids.length} task${ids.length === 1 ? "" : "s"}? They can be restored from the Archive page.`)) return;
+    const removed = tasks.filter(t => selected.has(t.id));
+    setPlanError("");
+    setBulkBusy(true);
+    setTasks(prev => prev.filter(t => !selected.has(t.id)));
+
+    const res = await fetch("/api/tasks/archive", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids }),
+    }).catch(() => null);
+    setBulkBusy(false);
+
+    if (res?.ok) {
+      setSelected(new Set());
+      return;
+    }
+    const json = res ? await res.json().catch(() => ({})) : {};
+    setPlanError(`Could not archive ${ids.length} task${ids.length === 1 ? "" : "s"}: ${json.error ?? "network error"}`);
+    // Put them back where they were (order of the original list).
+    const order = new Map(tasks.map((t, i) => [t.id, i]));
+    setTasks(prev => [...prev, ...removed].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0)));
   }, [selected, tasks]);
 
   // Triggered by AppLayout's keyboard shortcut
@@ -440,6 +480,40 @@ export default function BacklogClient({ initialTasks, sprints, epics, users, boa
             {epics.map(e => <option key={e.id} value={e.id}>{e.title}</option>)}
             <option value={CLEAR}>— no epic —</option>
           </select>
+          <form
+            className="flex items-center gap-1"
+            onSubmit={e => { e.preventDefault(); handleBulkAddTag(); }}
+          >
+            <input
+              value={bulkTag}
+              disabled={bulkBusy}
+              onChange={e => setBulkTag(e.target.value)}
+              placeholder="+ tag"
+              className="field-input py-0.5 text-2xs w-24 min-w-0"
+              aria-label="Add tag to selected tasks"
+            />
+          </form>
+          {selectedTags.length > 0 && (
+            <select
+              value=""
+              disabled={bulkBusy}
+              onChange={e => handleBulkEdit({ removeTags: [e.target.value] })}
+              className="field-input py-0.5 text-2xs w-32 min-w-0"
+              aria-label="Remove tag from selected tasks"
+            >
+              <option value="" disabled>Remove tag…</option>
+              {selectedTags.map(t => <option key={t} value={t}>#{t}</option>)}
+            </select>
+          )}
+          {canArchive && (
+            <button
+              className="btn-danger py-0.5 text-2xs whitespace-nowrap"
+              disabled={bulkBusy}
+              onClick={handleBulkArchive}
+            >
+              Archive
+            </button>
+          )}
           <button className="btn-ghost py-0.5 text-2xs ml-auto whitespace-nowrap" onClick={() => setSelected(new Set())}>
             Clear
           </button>

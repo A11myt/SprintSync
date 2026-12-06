@@ -1,9 +1,9 @@
 /**
- * POST /api/tasks/bulk  → Set priority, assignee and/or epic on several tasks
+ * POST /api/tasks/bulk  → Set priority, assignee, epic and/or add/remove tags on several tasks
  *
- * Body: { ids: string[], set: { priority?, assignee?, epic? } }
+ * Body: { ids: string[], set: { priority?, assignee?, epic?, addTags?, removeTags? } }
  * (`null` clears assignee/epic). All-or-nothing: unknown/archived tasks → 404,
- * unknown epic → 400. New assignees are notified like with a single PATCH.
+ * unknown epic → 400, a task would end up with too many tags → 400 (with ids). New assignees are notified like with a single PATCH.
  * Response: { tasks: Task[], changed: number }. Sprint changes: /api/tasks/plan.
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -29,6 +29,8 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ error: "Epic does not exist" }, { status: 400 });
         case "tasks-not-found":
           return NextResponse.json({ error: "Some tasks do not exist or are archived", ids: result.ids }, { status: 404 });
+        case "too-many-tags":
+          return NextResponse.json({ error: "Some tasks would have too many tags", ids: result.ids }, { status: 400 });
       }
     }
     // After the commit, one at a time; notifyAssignee never throws.

@@ -14,7 +14,7 @@ import { restorePlacement } from "./archive";
 import { bulkPlanBlocker } from "./bulk-plan";
 import { bulkEditChanges, type BulkEditPatch } from "./bulk-edit";
 import { detachFromDeletedSprint, sprintDeleteBlocker } from "./sprint-delete";
-import { storedBoardSettings } from "./validation";
+import { MAX_TAGS, storedBoardSettings } from "./validation";
 
 // ─── Types ────────────────────────────────────────────────────
 
@@ -259,10 +259,11 @@ export async function planTasks(
 export type EditTasksResult =
   | { ok: true; tasks: Task[]; changed: number; reassigned: Task[] }
   | { ok: false; reason: "epic-not-found" }
-  | { ok: false; reason: "tasks-not-found"; ids: string[] };
+  | { ok: false; reason: "tasks-not-found"; ids: string[] }
+  | { ok: false; reason: "too-many-tags"; ids: string[] };
 
 /**
- * Sets priority/assignee/epic on several tasks in one transaction (all or
+ * Sets priority/assignee/epic and adds/removes tags on several tasks in one transaction (all or
  * nothing, like planTasks). Only actually changed fields are written and
  * logged. `reassigned` lists the tasks whose assignee changed so the caller
  * can notify the new assignees after the commit.
@@ -283,12 +284,16 @@ export async function editTasks(
     const missing = ids.filter(id => !found.has(id));
     if (missing.length) return { ok: false, reason: "tasks-not-found", ids: missing } as const;
 
+    const diffs = new Map(ids.map(id => [id, bulkEditChanges(toTask(found.get(id)!), set)]));
+    const tooMany = ids.filter(id => (diffs.get(id)!.tags?.length ?? 0) > MAX_TAGS);
+    if (tooMany.length) return { ok: false, reason: "too-many-tags", ids: tooMany } as const;
+
     const result: Task[] = [];
     const reassigned: Task[] = [];
     let changed = 0;
     for (const id of ids) {
       const before = found.get(id)!;
-      const diff   = bulkEditChanges(toTask(before), set);
+      const diff   = diffs.get(id)!;
       if (Object.keys(diff).length === 0) { result.push(toTask(before)); continue; }
       const after = await tx.task.update({
         where: { id },
@@ -296,6 +301,7 @@ export async function editTasks(
           ...(diff.priority !== undefined && { priority: diff.priority }),
           ...(diff.assignee !== undefined && { assignee: diff.assignee ?? null }),
           ...(diff.epic     !== undefined && { epicId:   diff.epic ?? null }),
+          ...(diff.tags     !== undefined && { tags:     diff.tags }),
         },
       });
       await logChanges(tx, id, before, after, actor);
@@ -315,6 +321,30 @@ export async function deleteTask(id: string, actor: string | null = null): Promi
     const after  = await tx.task.update({ where: { id }, data: { archived: true } });
     await logChanges(tx, id, before, after, actor);
   });
+}
+
+export type ArchiveTasksResult =
+  | { ok: true; archived: number }
+  | { ok: false; reason: "tasks-not-found"; ids: string[] };
+
+/**
+ * Archives several tasks in one transaction, all or nothing: if any id is
+ * unknown or already archived, nothing changes. Each task gets its own
+ * "archived" activity event.
+ */
+export async function archiveTasks(ids: string[], actor: string | null = null): Promise<ArchiveTasksResult> {
+  return db.$transaction(async tx => {
+    const rows    = await tx.task.findMany({ where: { id: { in: ids }, archived: false } });
+    const found   = new Map(rows.map(r => [r.id, r]));
+    const missing = ids.filter(id => !found.has(id));
+    if (missing.length) return { ok: false, reason: "tasks-not-found", ids: missing } as const;
+
+    for (const id of ids) {
+      const after = await tx.task.update({ where: { id }, data: { archived: true } });
+      await logChanges(tx, id, found.get(id)!, after, actor);
+    }
+    return { ok: true, archived: ids.length } as const;
+  }, { timeout: 20_000 }); // up to MAX_BULK_TASKS sequential updates
 }
 
 /** Archived tasks, most recently archived first (`updated` ≈ archive time). */
