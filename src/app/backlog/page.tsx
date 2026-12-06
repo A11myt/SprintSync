@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
+import { canDelete } from "@/lib/permissions";
 import { getTasks, getSprints, getEpics, getUsers, getBoardSettings, getSprintReports } from "@/lib/data";
 import AppLayout from "@/components/AppLayout";
 import BacklogClient from "@/components/BacklogClient";
@@ -26,6 +27,7 @@ export default async function BacklogPage() {
         users={users}
         boardSettings={boardSettings}
         reports={reports}
+        canArchive={canDelete(session.user)}
       />
     </AppLayout>
   );

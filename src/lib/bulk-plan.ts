@@ -19,6 +19,22 @@ export interface BulkPlanInput {
 }
 
 /**
+ * Validates the `ids` field shared by all bulk endpoints: a non-empty array
+ * of non-empty strings, at most MAX_BULK_TASKS. Returns the trimmed, unique
+ * ids in request order; problems are appended to `errors`.
+ */
+export function parseTaskIds(raw: unknown, errors: string[]): string[] {
+  if (!Array.isArray(raw) || !raw.every(id => typeof id === "string" && id.trim())) {
+    errors.push("ids must be an array of non-empty strings");
+    return [];
+  }
+  const ids = [...new Set((raw as string[]).map(id => id.trim()))];
+  if (ids.length === 0)            errors.push("ids must not be empty");
+  if (ids.length > MAX_BULK_TASKS) errors.push(`ids must have at most ${MAX_BULK_TASKS} entries`);
+  return ids;
+}
+
+/**
  * Body: `{ ids: string[], sprint: string | null }`. `sprint` must be present
  * (null/"" = remove from sprint) so a forgotten key never clears sprints.
  */
@@ -29,14 +45,7 @@ export function parseBulkPlan(body: unknown): Result<BulkPlanInput> {
   const input  = body as Record<string, unknown>;
   const errors: string[] = [];
 
-  let ids: string[] = [];
-  if (!Array.isArray(input.ids) || !input.ids.every(id => typeof id === "string" && id.trim())) {
-    errors.push("ids must be an array of non-empty strings");
-  } else {
-    ids = [...new Set((input.ids as string[]).map(id => id.trim()))];
-    if (ids.length === 0)              errors.push("ids must not be empty");
-    if (ids.length > MAX_BULK_TASKS)   errors.push(`ids must have at most ${MAX_BULK_TASKS} entries`);
-  }
+  const ids = parseTaskIds(input.ids, errors);
 
   let sprint: string | null = null;
   if (!("sprint" in input) || input.sprint === undefined) {
@@ -50,6 +59,16 @@ export function parseBulkPlan(body: unknown): Result<BulkPlanInput> {
   }
 
   return errors.length ? { ok: false, errors } : { ok: true, value: { ids, sprint } };
+}
+
+/** Body of POST /api/tasks/archive: `{ ids: string[] }`. */
+export function parseBulkArchive(body: unknown): Result<{ ids: string[] }> {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return { ok: false, errors: ["body must be a JSON object"] };
+  }
+  const errors: string[] = [];
+  const ids = parseTaskIds((body as Record<string, unknown>).ids, errors);
+  return errors.length ? { ok: false, errors } : { ok: true, value: { ids } };
 }
 
 /** Why a sprint cannot receive tasks, or null if it can. */
