@@ -1,11 +1,13 @@
 "use client";
 
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
-import type { Task, Sprint, Epic, BoardSettings } from "@/lib/data";
+import type { Task, Sprint, Epic, BoardSettings, Priority } from "@/lib/data";
 import type { SprintReport } from "@/lib/sprint-report";
 import { computeVelocity } from "@/lib/velocity";
 import { matchesSprintFilter, plannableSprints, plannedPoints, NO_SPRINT } from "@/lib/backlog-plan";
 import { pruneSelected, selectionState, toggleSelected } from "@/lib/bulk-plan";
+import { applyBulkEdit, type BulkEditPatch } from "@/lib/bulk-edit";
+import { PRIORITIES } from "@/lib/validation";
 import { usePersistentFilter } from "@/hooks/usePersistentFilter";
 import { collectTags, matchesTag, normalizeTag, parseTagInput } from "@/lib/tags";
 import TaskDetailModal from "@/components/TaskDetailModal";
@@ -147,6 +149,10 @@ function NewTaskModal({
 
 // ─── Main Backlog Client ───────────────────────────────────────
 
+/** Option value for "clear this field" in the bulk selects. Usernames are trimmed, so a leading space never collides. */
+const CLEAR = " clear";
+const PRIORITY_LABEL: Record<Priority, string> = { low: "Low", medium: "Medium", high: "High", urgent: "Urgent" };
+
 export default function BacklogClient({ initialTasks, sprints, epics, users, boardSettings, reports }: Props) {
   const showStoryPoints = boardSettings?.showStoryPoints ?? true;
   const [tasks, setTasks]       = useState<Task[]>(initialTasks);
@@ -258,6 +264,35 @@ export default function BacklogClient({ initialTasks, sprints, epics, users, boa
     setTasks(prev => prev.map(t => previous.has(t.id) ? { ...t, sprint: previous.get(t.id) } : t));
   }, [selected, tasks]);
 
+  // Bulk edit: priority, assignee or epic of all selected tasks in one
+  // all-or-nothing request. Optimistic; rolled back on failure.
+  const handleBulkEdit = useCallback(async (set: BulkEditPatch) => {
+    const ids = [...selected];
+    if (ids.length === 0) return;
+    const previous = new Map(tasks.filter(t => selected.has(t.id)).map(t => [t.id, t]));
+    setPlanError("");
+    setBulkBusy(true);
+    setTasks(prev => prev.map(t => previous.has(t.id) ? applyBulkEdit(t, set) : t));
+
+    const res = await fetch("/api/tasks/bulk", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids, set }),
+    }).catch(() => null);
+    setBulkBusy(false);
+
+    if (res?.ok) {
+      const json: { tasks: Task[] } = await res.json();
+      const byId = new Map(json.tasks.map(t => [t.id, t]));
+      setTasks(prev => prev.map(t => byId.get(t.id) ?? t));
+      setSelected(new Set());
+      return;
+    }
+    const json = res ? await res.json().catch(() => ({})) : {};
+    setPlanError(`Could not update ${ids.length} task${ids.length === 1 ? "" : "s"}: ${json.error ?? "network error"}`);
+    setTasks(prev => prev.map(t => previous.get(t.id) ?? t));
+  }, [selected, tasks]);
+
   // Triggered by AppLayout's keyboard shortcut
   useEffect(() => {
     const h = () => setShowNew(true);
@@ -357,7 +392,7 @@ export default function BacklogClient({ initialTasks, sprints, epics, users, boa
         </div>
       )}
       {selected.size > 0 && (
-        <div className="flex items-center gap-2 px-5 py-1.5 border-b border-secondary bg-surface shrink-0 text-2xs">
+        <div className="flex flex-wrap items-center gap-2 px-5 py-1.5 border-b border-secondary bg-surface shrink-0 text-2xs">
           <span className="text-ink whitespace-nowrap">{selected.size} selected</span>
           {showStoryPoints && <span className="text-muted whitespace-nowrap">· {selectedPoints} pts</span>}
           <select
@@ -372,6 +407,38 @@ export default function BacklogClient({ initialTasks, sprints, epics, users, boa
               <option key={s.id} value={s.id}>{s.title}{s.status === "active" ? " ●" : ""}</option>
             ))}
             <option value={NO_SPRINT}>— remove from sprint —</option>
+          </select>
+          <select
+            value=""
+            disabled={bulkBusy}
+            onChange={e => handleBulkEdit({ priority: e.target.value as Priority })}
+            className="field-input py-0.5 text-2xs w-28 min-w-0"
+            aria-label="Set priority of selected tasks"
+          >
+            <option value="" disabled>Priority…</option>
+            {PRIORITIES.map(p => <option key={p} value={p}>{PRIORITY_LABEL[p]}</option>)}
+          </select>
+          <select
+            value=""
+            disabled={bulkBusy}
+            onChange={e => handleBulkEdit({ assignee: e.target.value === CLEAR ? null : e.target.value })}
+            className="field-input py-0.5 text-2xs w-32 min-w-0"
+            aria-label="Assign selected tasks"
+          >
+            <option value="" disabled>Assignee…</option>
+            {users.map(u => <option key={u} value={u}>{u}</option>)}
+            <option value={CLEAR}>— unassign —</option>
+          </select>
+          <select
+            value=""
+            disabled={bulkBusy}
+            onChange={e => handleBulkEdit({ epic: e.target.value === CLEAR ? null : e.target.value })}
+            className="field-input py-0.5 text-2xs w-32 min-w-0"
+            aria-label="Set epic of selected tasks"
+          >
+            <option value="" disabled>Epic…</option>
+            {epics.map(e => <option key={e.id} value={e.id}>{e.title}</option>)}
+            <option value={CLEAR}>— no epic —</option>
           </select>
           <button className="btn-ghost py-0.5 text-2xs ml-auto whitespace-nowrap" onClick={() => setSelected(new Set())}>
             Clear
