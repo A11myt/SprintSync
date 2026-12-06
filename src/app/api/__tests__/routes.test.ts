@@ -18,6 +18,7 @@ const data = {
   updateTask:       vi.fn(),
   deleteTask:       vi.fn(),
   restoreTask:      vi.fn(),
+  planTasks:        vi.fn(),
   notifyAssignee:   vi.fn(),
   getSprint:        vi.fn(),
   getSprints:       vi.fn(),
@@ -35,6 +36,7 @@ vi.mock("@/lib/data", () => data);
 const tasksRoute   = await import("../tasks/route");
 const taskRoute    = await import("../tasks/[id]/route");
 const restoreRoute = await import("../tasks/[id]/restore/route");
+const planRoute    = await import("../tasks/plan/route");
 const sprintRoute  = await import("../sprints/[id]/route");
 const commentsRoute      = await import("../tasks/[id]/comments/route");
 const notificationsRoute = await import("../notifications/route");
@@ -66,6 +68,7 @@ describe("session check", () => {
     ["PATCH /api/tasks/[id]",     () => taskRoute.PATCH(req("PATCH", { title: "x" }), ctx("t1"))],
     ["DELETE /api/tasks/[id]",    () => taskRoute.DELETE(req("DELETE"), ctx("t1"))],
     ["POST restore",              () => restoreRoute.POST(req("POST"), ctx("t1"))],
+    ["POST /api/tasks/plan",      () => planRoute.POST(req("POST", { ids: ["t1"], sprint: "S1" }))],
     ["PATCH /api/sprints/[id]",   () => sprintRoute.PATCH(req("PATCH", { status: "active" }), ctx("S1"))],
     ["DELETE /api/sprints/[id]",  () => sprintRoute.DELETE(req("DELETE"), ctx("S1"))],
     ["GET comments",              () => commentsRoute.GET(req("GET"), ctx("t1"))],
@@ -143,6 +146,61 @@ describe("tasks", () => {
     const res = await tasksRoute.GET(req("GET"));
     expect(res.status).toBe(500);
     expect(JSON.stringify(await res.json())).not.toContain("secret");
+    spy.mockRestore();
+  });
+});
+
+describe("bulk planning (POST /api/tasks/plan)", () => {
+  it("validates before touching data", async () => {
+    const res = await planRoute.POST(req("POST", { ids: [], sprint: "S1" }));
+    expect(res.status).toBe(400);
+    expect(data.planTasks).not.toHaveBeenCalled();
+  });
+
+  it("rejects a missing sprint key instead of clearing sprints", async () => {
+    const res = await planRoute.POST(req("POST", { ids: ["t1"] }));
+    expect(res.status).toBe(400);
+    expect(data.planTasks).not.toHaveBeenCalled();
+  });
+
+  it("invalid JSON → 400", async () => {
+    const res = await planRoute.POST(req("POST", "{nope"));
+    expect(res.status).toBe(400);
+  });
+
+  it("passes de-duplicated ids, sprint and actor; any member may plan", async () => {
+    data.planTasks.mockResolvedValue({ ok: true, tasks: [{ id: "t1", sprint: "S1" }], changed: 1 });
+    const res = await planRoute.POST(req("POST", { ids: ["t1", "t2", "t1"], sprint: "S1" }));
+    expect(res.status).toBe(200);
+    expect(data.planTasks).toHaveBeenCalledWith(["t1", "t2"], "S1", "bob");
+    expect(await res.json()).toEqual({ tasks: [{ id: "t1", sprint: "S1" }], changed: 1 });
+  });
+
+  it("null sprint removes tasks from their sprint", async () => {
+    data.planTasks.mockResolvedValue({ ok: true, tasks: [], changed: 0 });
+    await planRoute.POST(req("POST", { ids: ["t1"], sprint: null }));
+    expect(data.planTasks).toHaveBeenCalledWith(["t1"], null, "bob");
+  });
+
+  it.each([
+    [{ ok: false, reason: "sprint-not-found" },                       400],
+    [{ ok: false, reason: "tasks-not-found", ids: ["t2"] },           404],
+    [{ ok: false, reason: "blocked", message: "closed sprint" },      409],
+  ])("maps %o → %i", async (result, status) => {
+    data.planTasks.mockResolvedValue(result);
+    const res = await planRoute.POST(req("POST", { ids: ["t1", "t2"], sprint: "S1" }));
+    expect(res.status).toBe(status);
+    const json = await res.json();
+    expect(typeof json.error).toBe("string");
+    if (result.reason === "tasks-not-found") expect(json.ids).toEqual(["t2"]);
+  });
+
+  it("unexpected errors → 500 without internals", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    data.planTasks.mockRejectedValue(new Error("db exploded"));
+    const res = await planRoute.POST(req("POST", { ids: ["t1"], sprint: "S1" }));
+    expect(res.status).toBe(500);
+    expect(JSON.stringify(await res.json())).not.toMatch(/exploded/);
     spy.mockRestore();
   });
 });
