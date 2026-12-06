@@ -83,7 +83,7 @@ describe("session check", () => {
     ["GET comments",              () => commentsRoute.GET(req("GET"), ctx("t1"))],
     ["POST comments",             () => commentsRoute.POST(req("POST", { body: "hi" }), ctx("t1"))],
     ["GET /api/notifications",    () => notificationsRoute.GET()],
-    ["POST /api/notifications",   () => notificationsRoute.POST()],
+    ["POST /api/notifications",   () => notificationsRoute.POST(req("POST"))],
   ])("%s → 401 without session, no data access", async (_name, call) => {
     auth.mockResolvedValue(null);
     const res = await call();
@@ -523,8 +523,33 @@ describe("notifications", () => {
     await notificationsRoute.GET();
     expect(data.getNotifications).toHaveBeenCalledWith("bob");
 
-    const res = await notificationsRoute.POST();
+    const res = await notificationsRoute.POST(req("POST"));
     expect(res.status).toBe(204);
     expect(data.markNotificationsRead).toHaveBeenCalledWith("bob");
+  });
+
+  it("POST with ids marks only those, for the session user", async () => {
+    const res = await notificationsRoute.POST(req("POST", { ids: ["n1", " n2 ", "n1"] }));
+    expect(res.status).toBe(204);
+    expect(data.markNotificationsRead).toHaveBeenCalledWith("bob", ["n1", "n2"]);
+  });
+
+  it("POST with {} or ids: null still marks all", async () => {
+    await notificationsRoute.POST(req("POST", {}));
+    await notificationsRoute.POST(req("POST", { ids: null }));
+    expect(data.markNotificationsRead).toHaveBeenNthCalledWith(1, "bob");
+    expect(data.markNotificationsRead).toHaveBeenNthCalledWith(2, "bob");
+  });
+
+  it.each([
+    ["empty ids",      { ids: [] }],
+    ["non-string ids", { ids: [1] }],
+    ["ids not array",  { ids: "n1" }],
+    ["array body",     ["n1"]],
+    ["malformed JSON", "{nope"],
+  ])("POST rejects %s with 400 and marks nothing", async (_name, body) => {
+    const res = await notificationsRoute.POST(req("POST", body));
+    expect(res.status).toBe(400);
+    expect(data.markNotificationsRead).not.toHaveBeenCalled();
   });
 });

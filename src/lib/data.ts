@@ -585,9 +585,10 @@ export async function notifyCommentRecipients(task: Task, author: string, body: 
   }
 }
 
-export async function markNotificationsRead(recipient: string): Promise<void> {
+/** Marks the recipient's notifications as read – all, or only `ids` (others' ids are ignored). */
+export async function markNotificationsRead(recipient: string, ids?: readonly string[] | null): Promise<void> {
   await db.notification.updateMany({
-    where: { recipient, read: false },
+    where: { recipient, read: false, ...(ids ? { id: { in: [...ids] } } : {}) },
     data:  { read: true },
   });
 }

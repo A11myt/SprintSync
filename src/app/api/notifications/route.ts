@@ -1,11 +1,12 @@
 /**
  * GET  /api/notifications       → Notifications for the current user (newest first)
- * POST /api/notifications       → Mark all as read
+ * POST /api/notifications       → Mark as read: empty body = all, `{ ids: string[] }` = only those
  */
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { getNotifications, markNotificationsRead } from "@/lib/data";
 import { auth } from "@/auth";
-import { errorResponse } from "@/lib/api";
+import { errorResponse, invalid } from "@/lib/api";
+import { parseMarkRead } from "@/lib/notifications";
 
 export async function GET() {
   try {
@@ -18,12 +19,18 @@ export async function GET() {
   }
 }
 
-export async function POST() {
+export async function POST(req: NextRequest) {
   try {
     const session = await auth();
     if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-    await markNotificationsRead(session.user.name!);
+    // An empty body keeps the old "mark all" behaviour for existing clients.
+    const text   = await req.text();
+    const parsed = parseMarkRead(text.trim() ? JSON.parse(text) : undefined);
+    if (!parsed.ok) return invalid(parsed.errors);
+
+    if (parsed.value.ids) await markNotificationsRead(session.user.name!, parsed.value.ids);
+    else                  await markNotificationsRead(session.user.name!);
     return new NextResponse(null, { status: 204 });
   } catch (err) {
     return errorResponse(err);
