@@ -8,6 +8,8 @@ import { collectTags, matchesTag, normalizeTag, parseTagInput } from "@/lib/tags
 import { ASSIGNEE_ME, ASSIGNEE_NONE, assigneeOptions, matchesAssignee, toggleAssigneeFilter } from "@/lib/assignee-filter";
 import TaskDetailModal from "@/components/TaskDetailModal";
 import TagChips from "@/components/TagChips";
+import { ChecklistBadge } from "@/components/TaskBodyView";
+import { bodyWithoutChecklist, checklistProgress } from "@/lib/checklist";
 
 interface Props {
   initialTasks: Task[];
@@ -50,7 +52,9 @@ function TaskCard({
   activeAssignee: boolean;
   onAssigneeSelect: (assignee: string) => void;
 }) {
-  const epic = task.epic ? epicMap[task.epic] : null;
+  const epic     = task.epic ? epicMap[task.epic] : null;
+  const progress = checklistProgress(task.body);
+  const preview  = progress ? bodyWithoutChecklist(task.body) : task.body;
 
   return (
     <div
@@ -76,9 +80,9 @@ function TaskCard({
           ⤢
         </button>
       </div>
-      {task.body && (
+      {preview && (
         <p className="text-[10px] text-dim leading-relaxed mb-2 line-clamp-2">
-          {task.body}
+          {preview}
         </p>
       )}
       {task.tags.length > 0 && (
@@ -88,6 +92,7 @@ function TaskCard({
       )}
       <div className="flex items-center gap-1.5 flex-wrap">
         <span className={`prio prio-${task.priority}`} />
+        <ChecklistBadge progress={progress} />
         {showStoryPoints && task.estimate != null && (
           <span className="text-[9px] text-muted bg-overlay border border-divider px-1 rounded-[1px]">
             {task.estimate}pt

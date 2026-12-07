@@ -5,6 +5,8 @@ import { formatTagInput, parseTagInput } from "@/lib/tags";
 import { groupActivity, type TaskEventView } from "@/lib/activity";
 import { applyMention, mentionQueryAt, splitMentions, suggestMentions, type MentionQuery } from "@/lib/mentions";
 import { useSession } from "next-auth/react";
+import TaskBodyView from "@/components/TaskBodyView";
+import type { ChecklistOp } from "@/lib/checklist";
 import type { Task, Sprint, Epic, Comment } from "@/lib/data";
 
 interface Props {
@@ -117,6 +119,30 @@ export default function TaskDetailModal({
     }
   };
 
+  /** One checklist edit; on a conflict the task is reloaded so the user sees the current list. */
+  const handleChecklist = async (op: ChecklistOp): Promise<boolean> => {
+    setError("");
+    const res = await fetch(`/api/tasks/${taskId}/checklist`, {
+      method:  "POST",
+      headers: { "Content-Type": "application/json" },
+      body:    JSON.stringify(op),
+    });
+    if (res.ok) {
+      const updated: Task = await res.json();
+      setTask(updated);
+      setEvents(null); // history is stale now; reloaded when open
+      onSaved(updated);
+      return true;
+    }
+    const json = await res.json().catch(() => ({}));
+    setError(json.error ?? "Failed to update the checklist");
+    if (res.status === 409) {
+      const fresh = await fetch(`/api/tasks/${taskId}`);
+      if (fresh.ok) setTask(await fresh.json());
+    }
+    return false;
+  };
+
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!task) return;
@@ -226,11 +252,8 @@ export default function TaskDetailModal({
                 <span><span className="text-dim">Tags</span> {task.tags.map(t => `#${t}`).join(" ")}</span>
               )}
             </div>
-            {task.body && (
-              <div className="field-input font-mono text-xs leading-relaxed whitespace-pre-wrap min-h-[60px]">
-                {task.body}
-              </div>
-            )}
+            <TaskBodyView body={task.body} onOp={handleChecklist} />
+            {error && <div className="form-error">{error}</div>}
 
             {/* Comments */}
             {showComments && <div className="flex flex-col gap-2 pt-1 border-t border-secondary">

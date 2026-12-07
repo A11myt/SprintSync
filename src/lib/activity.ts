@@ -10,6 +10,8 @@
  * - body changes are recorded without old/new text (keeps the table small)
  */
 
+import type { ChecklistChange } from "./checklist";
+
 export const TRACKED_FIELDS = [
   "title", "status", "priority", "epic", "sprint",
   "assignee", "tags", "estimate", "due", "body", "archived",
@@ -18,7 +20,7 @@ export const TRACKED_FIELDS = [
 export type TrackedField = (typeof TRACKED_FIELDS)[number];
 
 /** `created` marks the first event of a task; everything before it did not exist. */
-export type EventField = TrackedField | "created";
+export type EventField = TrackedField | "created" | ChecklistChange["field"];
 
 /** Actor name used for changes that arrive through the Obsidian sync API. */
 export const SYNC_ACTOR = "obsidian-sync";
@@ -184,6 +186,11 @@ export function describeEvent(ev: Pick<TaskEventView, "field" | "fromValue" | "t
     case "tags":
       return to ? `set tags to ${fmtTags(to)}` : "removed all tags";
     case "priority": return `changed priority from ${from ?? "—"} to ${to ?? "—"}`;
+    case "checklist.check":   return `checked “${to ?? ""}”`;
+    case "checklist.uncheck": return `unchecked “${to ?? ""}”`;
+    case "checklist.add":     return `added checklist item “${to ?? ""}”`;
+    case "checklist.remove":  return `removed checklist item “${from ?? ""}”`;
+    case "checklist.rename":  return `renamed checklist item “${from ?? ""}” to “${to ?? ""}”`;
     default:         return `changed ${ev.field}`;
   }
 }

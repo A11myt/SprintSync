@@ -22,6 +22,7 @@ const data = {
   editTasks:        vi.fn(),
   archiveTasks:     vi.fn(),
   restoreTasks:     vi.fn(),
+  editChecklist:    vi.fn(),
   notifyAssignee:   vi.fn(),
   getSprint:        vi.fn(),
   getSprints:       vi.fn(),
@@ -47,6 +48,7 @@ const bulkRestoreRoute = await import("../tasks/restore/route");
 const sprintRoute  = await import("../sprints/[id]/route");
 const commentsRoute      = await import("../tasks/[id]/comments/route");
 const notificationsRoute = await import("../notifications/route");
+const checklistRoute     = await import("../tasks/[id]/checklist/route");
 
 const admin  = { user: { name: "ada",  role: "admin",  permissions: [] } };
 const member = { user: { name: "bob",  role: "member", permissions: [] } };
@@ -83,6 +85,7 @@ describe("session check", () => {
     ["DELETE /api/sprints/[id]",  () => sprintRoute.DELETE(req("DELETE"), ctx("S1"))],
     ["GET comments",              () => commentsRoute.GET(req("GET"), ctx("t1"))],
     ["POST comments",             () => commentsRoute.POST(req("POST", { body: "hi" }), ctx("t1"))],
+    ["POST checklist",            () => checklistRoute.POST(req("POST", { op: "add", text: "x" }), ctx("t1"))],
     ["GET /api/notifications",    () => notificationsRoute.GET(req("GET"))],
     ["POST /api/notifications",   () => notificationsRoute.POST(req("POST"))],
   ])("%s → 401 without session, no data access", async (_name, call) => {
@@ -376,6 +379,30 @@ describe("bulk restore (POST /api/tasks/restore)", () => {
     expect(res.status).toBe(500);
     expect(JSON.stringify(await res.json())).not.toMatch(/exploded/);
     spy.mockRestore();
+  });
+});
+
+describe("checklist (POST /api/tasks/[id]/checklist)", () => {
+  it("passes the parsed op and actor to the data layer and returns the task", async () => {
+    data.editChecklist.mockResolvedValue({ ok: true, task: { id: "t1", body: "- [x] a" } });
+    const res = await checklistRoute.POST(req("POST", { op: "toggle", index: 0, text: "a", checked: true }), ctx("t1"));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ id: "t1", body: "- [x] a" });
+    expect(data.editChecklist).toHaveBeenCalledWith("t1", { op: "toggle", index: 0, text: "a", checked: true }, "bob");
+  });
+
+  it("rejects invalid ops with 400 without touching data", async () => {
+    const res = await checklistRoute.POST(req("POST", { op: "add", text: " " }), ctx("t1"));
+    expect(res.status).toBe(400);
+    expect((await checklistRoute.POST(req("POST", "not json"), ctx("t1"))).status).toBe(400);
+    expect(data.editChecklist).not.toHaveBeenCalled();
+  });
+
+  it("maps not-found to 404 and conflict to 409", async () => {
+    data.editChecklist.mockResolvedValueOnce({ ok: false, reason: "not-found" });
+    expect((await checklistRoute.POST(req("POST", { op: "add", text: "x" }), ctx("t9"))).status).toBe(404);
+    data.editChecklist.mockResolvedValueOnce({ ok: false, reason: "conflict" });
+    expect((await checklistRoute.POST(req("POST", { op: "remove", index: 0, text: "x" }), ctx("t1"))).status).toBe(409);
   });
 });
 

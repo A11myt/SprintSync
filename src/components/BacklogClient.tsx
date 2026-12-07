@@ -13,6 +13,8 @@ import { ASSIGNEE_ME, ASSIGNEE_NONE, assigneeOptions, matchesAssignee, toggleAss
 import { collectTags, matchesTag, normalizeTag, parseTagInput } from "@/lib/tags";
 import TaskDetailModal from "@/components/TaskDetailModal";
 import TagChips from "@/components/TagChips";
+import { ChecklistBadge } from "@/components/TaskBodyView";
+import { checklistProgress } from "@/lib/checklist";
 import PlanningHintLine from "@/components/PlanningHintLine";
 
 interface Props {
@@ -601,6 +603,7 @@ export default function BacklogClient({ initialTasks, sprints, epics, users, boa
                     <td className="px-3 py-2.5">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-base">{task.title}</span>
+                        <ChecklistBadge progress={checklistProgress(task.body)} />
                         <TagChips tags={task.tags} activeTag={filterTag} onSelect={setFilterTag} />
                       </div>
                     </td>

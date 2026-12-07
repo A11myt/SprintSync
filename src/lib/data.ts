@@ -18,6 +18,7 @@ import { bulkPlanBlocker } from "./bulk-plan";
 import { bulkEditChanges, type BulkEditPatch } from "./bulk-edit";
 import { detachFromDeletedSprint, sprintDeleteBlocker } from "./sprint-delete";
 import { MAX_TAGS, storedBoardSettings } from "./validation";
+import { applyChecklistOp, type ChecklistOp } from "./checklist";
 
 // ─── Types ────────────────────────────────────────────────────
 
@@ -215,6 +216,36 @@ export async function updateTask(
     return after;
   });
   return toTask(row);
+}
+
+export type ChecklistEditResult =
+  | { ok: true; task: Task }
+  | { ok: false; reason: "not-found" | "conflict" };
+
+/**
+ * Applies one checklist edit to the task body (see src/lib/checklist.ts).
+ * The write only succeeds if the body is unchanged since it was read, so a
+ * concurrent edit is never overwritten (→ "conflict", the client reloads). Logs a `checklist.*` event instead of a generic body change.
+ */
+export async function editChecklist(
+  id: string,
+  op: ChecklistOp,
+  actor: string | null = null,
+): Promise<ChecklistEditResult> {
+  return db.$transaction(async tx => {
+    const before = await tx.task.findUnique({ where: { id } });
+    if (!before || before.archived) return { ok: false, reason: "not-found" } as const;
+    const res = applyChecklistOp(before.body, op);
+    if (!res.ok) return { ok: false, reason: res.reason } as const;
+    if (!res.change) return { ok: true, task: toTask(before) } as const;
+    // Optimistic: only write if the body is still the one the edit was computed on.
+    const { count } = await tx.task.updateMany({ where: { id, body: before.body }, data: { body: res.body } });
+    if (count === 0) return { ok: false, reason: "conflict" } as const;
+    await tx.taskEvent.create({
+      data: { taskId: id, actor, field: res.change.field, fromValue: res.change.from, toValue: res.change.to },
+    });
+    return { ok: true, task: toTask({ ...before, body: res.body, updatedAt: new Date() }) } as const;
+  });
 }
 
 export type PlanTasksResult =
