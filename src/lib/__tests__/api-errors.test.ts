@@ -12,6 +12,7 @@ describe("toApiError", () => {
     expect(toApiError({ code: "P2025" }).status).toBe(404);
     expect(toApiError({ code: "P2003" }).status).toBe(400);
     expect(toApiError({ code: "P2002" }).status).toBe(409);
+    expect(toApiError({ code: "P2034" }).status).toBe(409);
   });
 
   it("hides internal messages for unknown errors", () => {

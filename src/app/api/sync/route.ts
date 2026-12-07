@@ -5,16 +5,21 @@
  *
  * Payload: { tasks?, sprints?, epics? }
  * Each array contains full objects — upsert semantics (create or update by id).
+ * A task's optional `blockedBy` (task ids) replaces its blockers; without the
+ * field the stored blockers stay as they are.
  *
  * GET /api/sync
  * Export all data for Obsidian plugin to pull.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { getSprint, getSprintReport, logChanges, saveSprintReport } from "@/lib/data";
+import {
+  getSprint, getSprintReport, logChanges, notifyUnblocked, saveSprintReport, syncDependencies,
+} from "@/lib/data";
 import { SYNC_ACTOR } from "@/lib/activity";
 import { newlyClosedSprintIds } from "@/lib/sprint-report";
 import { safeEqual } from "@/lib/safe-equal";
+import { blockersByTask } from "@/lib/dependencies";
 import { errorResponse, invalid } from "@/lib/api";
 import { findUnknownSyncRefs, parseSyncPayload } from "@/lib/validation";
 
@@ -43,6 +48,8 @@ export async function POST(req: NextRequest) {
   try {
     // Sprints this sync closes; they get a report after the commit (see below).
     let closedNow: string[] = [];
+    // Tasks the vault moved to done – they may free tasks waiting for them.
+    const finished: { id: string; title: string }[] = [];
     // All-or-nothing: one bad record must not leave the vault half-synced.
     const synced = await db.$transaction(async tx => {
       // Tasks may only reference epics/sprints that exist or arrive with this payload.
@@ -69,11 +76,20 @@ export async function POST(req: NextRequest) {
       const existing = new Map(
         (await tx.task.findMany({ where: { id: { in: tasks.map(t => t.id) } } })).map(t => [t.id, t]),
       );
-      for (const { id, epic, sprint, ...rest } of tasks) {
-        const data  = { ...rest, epicId: epic, sprintId: sprint };
-        const after = await tx.task.upsert({ where: { id }, update: data, create: { id, ...data } });
-        await logChanges(tx, id, existing.get(id) ?? null, after, SYNC_ACTOR);
+      for (const { id, epic, sprint, blockedBy: _, ...rest } of tasks) {
+        const data   = { ...rest, epicId: epic, sprintId: sprint };
+        const before = existing.get(id) ?? null;
+        const after  = await tx.task.upsert({ where: { id }, update: data, create: { id, ...data } });
+        await logChanges(tx, id, before, after, SYNC_ACTOR);
+        if (before && before.status !== "done" && after.status === "done") finished.push(after);
       }
+      // Dependencies last: blockers may be tasks created by this very payload.
+      const deps = await syncDependencies(
+        tx,
+        tasks.flatMap(t => t.blockedBy ? [{ id: t.id, blockedBy: t.blockedBy }] : []),
+        SYNC_ACTOR,
+      );
+      if (!deps.ok) throw new SyncRefError(deps.errors);
       return { tasks: tasks.length, sprints: sprints.length, epics: epics.length };
     }, { timeout: 30_000 });
 
@@ -89,6 +105,9 @@ export async function POST(req: NextRequest) {
         console.error("saveSprintReport (sync) failed", err);
       }
     }
+
+    // After the commit, like in PATCH /api/tasks/[id]; failures are only logged.
+    for (const task of finished) await notifyUnblocked(task, SYNC_ACTOR);
 
     return NextResponse.json({ ok: true, synced, skipped });
   } catch (err) {
@@ -108,11 +127,14 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const [tasks, sprints, epics] = await Promise.all([
+  const [tasks, sprints, epics, edges] = await Promise.all([
     db.task.findMany({ where: { archived: false }, orderBy: { createdAt: "desc" } }),
     db.sprint.findMany({ orderBy: { id: "asc" } }),
     db.epic.findMany({ orderBy: { createdAt: "asc" } }),
+    // All blockers, archived ones included, so a round trip keeps every link.
+    db.taskDependency.findMany({ select: { blockerId: true, blockedId: true } }),
   ]);
+  const blockers = blockersByTask(edges);
 
   return NextResponse.json({
     tasks: tasks.map(t => ({
@@ -127,6 +149,7 @@ export async function GET(req: NextRequest) {
       estimate: t.estimate ?? undefined,
       due:      t.due ?? undefined,
       body:     t.body,
+      blockedBy: blockers.get(t.id) ?? [],
       created:  t.createdAt.toISOString(),
       updated:  t.updatedAt.toISOString(),
     })),

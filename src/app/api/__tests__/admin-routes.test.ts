@@ -22,6 +22,8 @@ const data = {
   getSprintReport:     vi.fn(),
   saveSprintReport:    vi.fn(),
   logChanges:          vi.fn(),
+  syncDependencies:    vi.fn(),
+  notifyUnblocked:     vi.fn(),
 };
 vi.mock("@/lib/data", () => data);
 
@@ -30,7 +32,7 @@ const model = () => ({
   update: vi.fn(), updateMany: vi.fn(), delete: vi.fn(), upsert: vi.fn(),
 });
 const db = {
-  user: model(), invite: model(), epic: model(), sprint: model(), task: model(),
+  user: model(), invite: model(), epic: model(), sprint: model(), task: model(), taskDependency: model(),
   // Interactive transactions run against the same mocked models.
   $transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn(db)),
 };
@@ -64,13 +66,14 @@ const prismaError = (code: string) =>
 function allMocks() {
   return [
     ...Object.values(data),
-    ...[db.user, db.invite, db.epic, db.sprint, db.task].flatMap(m => Object.values(m)),
+    ...[db.user, db.invite, db.epic, db.sprint, db.task, db.taskDependency].flatMap(m => Object.values(m)),
   ];
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
   auth.mockResolvedValue(admin);
+  data.syncDependencies.mockResolvedValue({ ok: true, added: 0, removed: 0 });
 });
 
 describe("session and admin checks", () => {
@@ -379,6 +382,49 @@ describe("sync", () => {
     expect(data.saveSprintReport).toHaveBeenCalledWith({ id: "S1" }, "obsidian-sync");
   });
 
+  it("POST passes only tasks with blockedBy to syncDependencies, not to the upsert", async () => {
+    db.epic.findMany.mockResolvedValue([]);
+    db.sprint.findMany.mockResolvedValue([]);
+    db.task.findMany.mockResolvedValue([]);
+    db.task.upsert.mockImplementation(async ({ where }) => ({ id: where.id }));
+    const res = await syncRoute.POST(req("POST", { tasks: [
+      { id: "t1", title: "a", blockedBy: ["t2"] }, { id: "t2", title: "b" }, { id: "t3", title: "c", blockedBy: null },
+    ] }, key));
+    expect(res.status).toBe(200);
+    expect(db.task.upsert.mock.calls[0][0].update).not.toHaveProperty("blockedBy");
+    expect(data.syncDependencies).toHaveBeenCalledWith(
+      db, [{ id: "t1", blockedBy: ["t2"] }, { id: "t3", blockedBy: [] }], "obsidian-sync",
+    );
+  });
+
+  it("POST: invalid blockedBy (cycle, unknown id) → 400, transaction aborted, nobody notified", async () => {
+    db.epic.findMany.mockResolvedValue([]);
+    db.sprint.findMany.mockResolvedValue([]);
+    db.task.findMany.mockResolvedValue([{ id: "t1", status: "todo" }]);
+    db.task.upsert.mockImplementation(async ({ where }) => ({ id: where.id, status: "done" }));
+    data.syncDependencies.mockResolvedValue({ ok: false, errors: ["blockedBy forms a cycle: t1 → t2 → t1"] });
+    const res = await syncRoute.POST(req("POST", { tasks: [{ id: "t1", title: "a", status: "done", blockedBy: ["t2"] }] }, key));
+    expect(res.status).toBe(400);
+    expect((await res.json()).errors).toEqual(["blockedBy forms a cycle: t1 → t2 → t1"]);
+    expect(data.notifyUnblocked).not.toHaveBeenCalled();
+  });
+
+  it("POST notifies unblocked tasks only for tasks the vault moved to done", async () => {
+    db.epic.findMany.mockResolvedValue([]);
+    db.sprint.findMany.mockResolvedValue([]);
+    db.task.findMany.mockResolvedValue([
+      { id: "t1", status: "review" }, { id: "t2", status: "done" }, { id: "t3", status: "todo" },
+    ]);
+    db.task.upsert.mockImplementation(async ({ where, update }) => ({ id: where.id, title: update.title, status: update.status }));
+    const res = await syncRoute.POST(req("POST", { tasks: [
+      { id: "t1", title: "a", status: "done" }, { id: "t2", title: "b", status: "done" },
+      { id: "t3", title: "c", status: "review" }, { id: "t4", title: "new", status: "done" },
+    ] }, key));
+    expect(res.status).toBe(200);
+    expect(data.notifyUnblocked).toHaveBeenCalledTimes(1);
+    expect(data.notifyUnblocked).toHaveBeenCalledWith(expect.objectContaining({ id: "t1", title: "a" }), "obsidian-sync");
+  });
+
   it("POST does not overwrite an existing sprint report", async () => {
     db.epic.findMany.mockResolvedValue([]);
     db.sprint.findMany.mockResolvedValue([{ id: "S1", status: "active" }]);
@@ -397,12 +443,30 @@ describe("sync", () => {
     }]);
     db.sprint.findMany.mockResolvedValue([]);
     db.epic.findMany.mockResolvedValue([]);
+    db.taskDependency.findMany.mockResolvedValue([]);
     const res = await syncRoute.GET(req("GET", undefined, key));
     expect(db.task.findMany.mock.calls[0][0].where).toEqual({ archived: false });
     const [task] = (await res.json()).tasks;
     expect(task).toEqual({
-      id: "t1", title: "x", status: "todo", priority: "low", sprint: "S1", tags: [], body: "",
+      id: "t1", title: "x", status: "todo", priority: "low", sprint: "S1", tags: [], body: "", blockedBy: [],
       created: created.toISOString(), updated: created.toISOString(),
     });
+  });
+
+  it("GET exports blockedBy per task, archived blockers included", async () => {
+    const created = new Date("2026-12-01T10:00:00Z");
+    const row = (id: string) => ({
+      id, title: id, status: "todo", priority: "low", epicId: null, sprintId: null,
+      assignee: null, tags: [], estimate: null, due: null, body: "", createdAt: created, updatedAt: created,
+    });
+    db.task.findMany.mockResolvedValue([row("t1"), row("t2")]);
+    db.sprint.findMany.mockResolvedValue([]);
+    db.epic.findMany.mockResolvedValue([]);
+    db.taskDependency.findMany.mockResolvedValue([
+      { blockerId: "t2", blockedId: "t1" }, { blockerId: "old-archived", blockedId: "t1" },
+    ]);
+    const { tasks } = await (await syncRoute.GET(req("GET", undefined, key))).json();
+    expect(db.taskDependency.findMany.mock.calls[0][0]).not.toHaveProperty("where");
+    expect(tasks.map((t: { blockedBy: string[] }) => t.blockedBy)).toEqual([["old-archived", "t2"], []]);
   });
 });

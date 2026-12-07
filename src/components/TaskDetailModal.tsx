@@ -5,6 +5,10 @@ import { formatTagInput, parseTagInput } from "@/lib/tags";
 import { groupActivity, type TaskEventView } from "@/lib/activity";
 import { applyMention, mentionQueryAt, splitMentions, suggestMentions, type MentionQuery } from "@/lib/mentions";
 import { useSession } from "next-auth/react";
+import TaskBodyView from "@/components/TaskBodyView";
+import TaskDependencies from "@/components/TaskDependencies";
+import type { ChecklistOp } from "@/lib/checklist";
+import type { DependencyView } from "@/lib/dependencies";
 import type { Task, Sprint, Epic, Comment } from "@/lib/data";
 
 interface Props {
@@ -16,6 +20,10 @@ interface Props {
   onSaved: (task: Task) => void;
   showComments?:    boolean;
   showStoryPoints?: boolean;
+  /** Opens another task (e.g. a blocker) in place of this one. */
+  onOpenTask?:      (id: string) => void;
+  /** Fresh blockers/blocked tasks after a change, so lists can update their ⛔ badges. */
+  onDependenciesChanged?: (taskId: string, view: DependencyView) => void;
 }
 
 export default function TaskDetailModal({
@@ -27,6 +35,8 @@ export default function TaskDetailModal({
   onSaved,
   showComments    = true,
   showStoryPoints = true,
+  onOpenTask,
+  onDependenciesChanged,
 }: Props) {
   const { data: session } = useSession();
   const isAdmin     = session?.user?.role === "admin";
@@ -115,6 +125,30 @@ export default function TaskDetailModal({
       setCommentBody("");
       setMention(null);
     }
+  };
+
+  /** One checklist edit; on a conflict the task is reloaded so the user sees the current list. */
+  const handleChecklist = async (op: ChecklistOp): Promise<boolean> => {
+    setError("");
+    const res = await fetch(`/api/tasks/${taskId}/checklist`, {
+      method:  "POST",
+      headers: { "Content-Type": "application/json" },
+      body:    JSON.stringify(op),
+    });
+    if (res.ok) {
+      const updated: Task = await res.json();
+      setTask(updated);
+      setEvents(null); // history is stale now; reloaded when open
+      onSaved(updated);
+      return true;
+    }
+    const json = await res.json().catch(() => ({}));
+    setError(json.error ?? "Failed to update the checklist");
+    if (res.status === 409) {
+      const fresh = await fetch(`/api/tasks/${taskId}`);
+      if (fresh.ok) setTask(await fresh.json());
+    }
+    return false;
   };
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -226,11 +260,17 @@ export default function TaskDetailModal({
                 <span><span className="text-dim">Tags</span> {task.tags.map(t => `#${t}`).join(" ")}</span>
               )}
             </div>
-            {task.body && (
-              <div className="field-input font-mono text-xs leading-relaxed whitespace-pre-wrap min-h-[60px]">
-                {task.body}
-              </div>
-            )}
+            <TaskBodyView body={task.body} onOp={handleChecklist} />
+            {error && <div className="form-error">{error}</div>}
+
+            <TaskDependencies
+              taskId={taskId}
+              onOpenTask={onOpenTask}
+              onChanged={view => {
+                setEvents(null); // history is stale now; reloaded when open
+                onDependenciesChanged?.(taskId, view);
+              }}
+            />
 
             {/* Comments */}
             {showComments && <div className="flex flex-col gap-2 pt-1 border-t border-secondary">

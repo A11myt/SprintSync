@@ -16,6 +16,8 @@ Schlankes, selbst gehostetes Sprint-Board für kleine Teams – mit Zwei-Wege-Sy
 - **Archiv** (`/archive`): archivierte Tasks durchsuchen und wiederherstellen (Recht wie Archivieren: Admin oder `canDelete`). Tasks eines geschlossenen Sprints kommen dabei ohne Sprint in den Backlog.
 - **Sprint-Auswertung** (siehe [unten](#sprint-auswertung)): Verlauf je Task, Sprint-Bericht beim Abschluss, Velocity und Planungshinweis
 - Aufgaben mit Priorität, Assignee, Story Points, Fälligkeitsdatum, Tags und Markdown-Text
+- **Checklisten** in Tasks: Markdown-Punkte (`- [ ]` / `- [x]`, auch `*`, `+`, `1.`) im Beschreibungstext, wie in Obsidian. Im Task-Dialog abhaken, hinzufügen, umbenennen (✎ oder Doppelklick) und entfernen, mit Fortschrittsbalken; Board-Karten und Backlog-Zeilen zeigen `☑ 2/5`. `POST /api/tasks/[id]/checklist` mit `{ op, index, text, … }`; hat jemand den Punkt inzwischen geändert (anderer User, Sync), kommt `409` und nichts wird geschrieben. Logik in `src/lib/checklist.ts`.
+- **Abhängigkeiten** („blocked by“): Im Task-Dialog unter „Blocked by“ Blocker per Suche hinzufügen/entfernen, „Blocks“ zeigt die Gegenrichtung. Ein Task gilt als blockiert, solange mindestens ein Blocker weder `done` noch archiviert ist: `⛔ blocked` auf Board-Karten und Backlog-Zeilen, Rückfrage beim Ziehen nach „In Progress“ (keine Sperre). Wird der letzte offene Blocker erledigt (UI oder Sync), bekommt der Assignee des wartenden Tasks eine Benachrichtigung „unblocked“. Keine Selbstbezüge, keine Zyklen, höchstens 30 Blocker pro Task. API: `GET/POST/DELETE /api/tasks/[id]/dependencies` (`{ blocker }` bzw. `?blocker=<id>`). Logik in `src/lib/dependencies.ts`.
 - **Kommentare** mit Benachrichtigungen an Assignee und Ersteller
   - **@Mentions**: `@username` benachrichtigt die erwähnte Person (nur existierende Usernamen, auch mit Leerzeichen; längster Treffer gewinnt, E-Mail-Adressen zählen nicht). Im Task-Dialog schlägt `@` passende Namen vor (↑/↓, Enter/Tab, Esc); Erwähnungen werden hervorgehoben. Logik in `src/lib/mentions.ts`.
 - **Benachrichtigung bei Zuweisung** einer Aufgabe (außer bei Selbstzuweisung)
@@ -69,6 +71,13 @@ Header: `x-api-key: <SYNC_API_KEY>`
   - Setzt der Sync einen Sprint auf `closed`, wird danach ein Sprint-Bericht gespeichert. Anders als in der UI
     verschiebt/archiviert der Sync dabei keine Tasks – das bleibt Sache des Vaults.
   - Ein in der UI gelöschter Sprint wird beim nächsten Sync wieder angelegt, wenn er noch im Vault steht. Also auch dort entfernen.
+  - **Abhängigkeiten:** `GET` liefert je Task `blockedBy: ["<task-id>", …]` (sortiert, auch archivierte Blocker, damit ein
+    Hin-und-zurück nichts verliert). Im `POST` ersetzt `blockedBy` die Blocker dieses Tasks komplett; `null` oder `[]`
+    entfernt alle. **Fehlt das Feld, bleiben die gespeicherten Blocker unverändert** (ältere Plugins kennen es nicht).
+    Unbekannte Task-IDs, Selbstbezug, mehr als 30 Blocker oder ein Zyklus → `400`, nichts wird geschrieben. Blocker
+    dürfen Tasks aus demselben Payload sein. Änderungen landen im Verlauf (Akteur `obsidian-sync`).
+  - Setzt der Sync einen bestehenden Task auf `done`, bekommen die Assignees der dadurch freien Tasks eine
+    „unblocked“-Benachrichtigung (wie in der UI).
 
 ## Sprint-Auswertung
 

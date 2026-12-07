@@ -7,7 +7,7 @@ import type { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { epicIdBase, nextSprintId, uniqueEpicId } from "./ids";
 import {
-  NOTIFICATION_PAGE_SIZE, assignmentNotification, commentNotifications, isNotificationKind,
+  NOTIFICATION_PAGE_SIZE, assignmentNotification, commentNotifications, isNotificationKind, unblockedNotifications,
   type NotificationKind,
 } from "./notifications";
 import { creationEvent, diffTask, snapshotFromRow, type TaskEventView } from "./activity";
@@ -18,6 +18,11 @@ import { bulkPlanBlocker } from "./bulk-plan";
 import { bulkEditChanges, type BulkEditPatch } from "./bulk-edit";
 import { detachFromDeletedSprint, sprintDeleteBlocker } from "./sprint-delete";
 import { MAX_TAGS, storedBoardSettings } from "./validation";
+import { applyChecklistOp, type ChecklistOp } from "./checklist";
+import {
+  addDependencyProblem, dependencyView, planSyncDependencies,
+  type AddDependencyProblem, type SyncBlockers, type DependencyEdge, type DependencyTask, type DependencyView,
+} from "./dependencies";
 
 // ─── Types ────────────────────────────────────────────────────
 
@@ -215,6 +220,185 @@ export async function updateTask(
     return after;
   });
   return toTask(row);
+}
+
+export type ChecklistEditResult =
+  | { ok: true; task: Task }
+  | { ok: false; reason: "not-found" | "conflict" };
+
+/**
+ * Applies one checklist edit to the task body (see src/lib/checklist.ts).
+ * The write only succeeds if the body is unchanged since it was read, so a
+ * concurrent edit is never overwritten (→ "conflict", the client reloads). Logs a `checklist.*` event instead of a generic body change.
+ */
+export async function editChecklist(
+  id: string,
+  op: ChecklistOp,
+  actor: string | null = null,
+): Promise<ChecklistEditResult> {
+  return db.$transaction(async tx => {
+    const before = await tx.task.findUnique({ where: { id } });
+    if (!before || before.archived) return { ok: false, reason: "not-found" } as const;
+    const res = applyChecklistOp(before.body, op);
+    if (!res.ok) return { ok: false, reason: res.reason } as const;
+    if (!res.change) return { ok: true, task: toTask(before) } as const;
+    // Optimistic: only write if the body is still the one the edit was computed on.
+    const { count } = await tx.task.updateMany({ where: { id, body: before.body }, data: { body: res.body } });
+    if (count === 0) return { ok: false, reason: "conflict" } as const;
+    await tx.taskEvent.create({
+      data: { taskId: id, actor, field: res.change.field, fromValue: res.change.from, toValue: res.change.to },
+    });
+    return { ok: true, task: toTask({ ...before, body: res.body, updatedAt: new Date() }) } as const;
+  });
+}
+
+// ─── Dependencies ─────────────────────────────────────────────
+
+const DEP_TASK_SELECT = { id: true, title: true, status: true, archived: true, assignee: true } as const;
+const EMPTY_VIEW: DependencyView = { blockedBy: [], blocks: [], blocked: false };
+
+/** Blockers and blocked tasks of one (non-archived) task; null if it does not exist. */
+export async function getDependencies(taskId: string): Promise<DependencyView | null> {
+  const task = await db.task.findUnique({ where: { id: taskId }, select: { archived: true } });
+  if (!task || task.archived) return null;
+  const rows = await db.taskDependency.findMany({
+    where:   { OR: [{ blockedId: taskId }, { blockerId: taskId }] },
+    include: { blocker: { select: DEP_TASK_SELECT }, blocked: { select: DEP_TASK_SELECT } },
+  });
+  const tasks = new Map<string, DependencyTask>();
+  for (const r of rows) {
+    tasks.set(r.blocker.id, r.blocker);
+    // Archived tasks that wait for this one are no longer relevant.
+    if (!r.blocked.archived) tasks.set(r.blocked.id, r.blocked);
+  }
+  return dependencyView(taskId, rows, tasks);
+}
+
+/**
+ * All "blocked by" edges whose blocked task is not archived – the board and
+ * backlog derive the ⛔ state from these plus the tasks' current status.
+ */
+export async function getDependencyEdges(): Promise<DependencyEdge[]> {
+  return db.taskDependency.findMany({
+    where:  { blocked: { archived: false } },
+    select: { blockerId: true, blockedId: true },
+  });
+}
+
+/**
+ * Called after `task` moved to done: notifies the assignees of tasks for which
+ * it was the last open blocker. Errors are logged, not thrown.
+ */
+export async function notifyUnblocked(task: Pick<Task, "id" | "title">, actor: string | undefined): Promise<void> {
+  try {
+    const rows = await db.taskDependency.findMany({
+      where:  { blockerId: task.id, blocked: { archived: false } },
+      select: { blocked: { select: {
+        id: true, title: true, status: true, assignee: true,
+        blockedBy: { select: { blocker: { select: { id: true, status: true, archived: true } } } },
+      } } },
+    });
+    const drafts = unblockedNotifications(
+      task,
+      rows.map(r => ({ ...r.blocked, blockers: r.blocked.blockedBy.map(b => b.blocker) })),
+      actor,
+    );
+    if (drafts.length > 0) await db.notification.createMany({ data: drafts });
+  } catch (err) {
+    console.error("notifyUnblocked failed", err);
+  }
+}
+
+/**
+ * Applies the vault's `blockedBy` lists inside the sync transaction (tasks
+ * must already be upserted). Each listed task gets exactly these blockers;
+ * changes are logged like in the UI. Returns errors instead of writing if a
+ * list is invalid (unknown id, self-link, too many, cycle).
+ */
+export async function syncDependencies(
+  tx: Tx,
+  incoming: readonly SyncBlockers[],
+  actor: string,
+): Promise<{ ok: true; added: number; removed: number } | { ok: false; errors: string[] }> {
+  if (incoming.length === 0) return { ok: true, added: 0, removed: 0 };
+  const [edges, tasks] = await Promise.all([
+    tx.taskDependency.findMany({ select: { blockerId: true, blockedId: true } }),
+    tx.task.findMany({ select: { id: true, title: true } }),
+  ]);
+  const titles = new Map(tasks.map(t => [t.id, t.title]));
+  const plan   = planSyncDependencies(edges, incoming, new Set(titles.keys()));
+  if (!plan.ok) return plan;
+  for (const e of plan.remove) {
+    await tx.taskDependency.deleteMany({ where: e });
+  }
+  if (plan.add.length) {
+    await tx.taskDependency.createMany({ data: plan.add.map(e => ({ ...e, createdBy: actor })) });
+  }
+  const events = [
+    ...plan.add.map(e => ({
+      taskId: e.blockedId, actor, field: "dependency.add", fromValue: null, toValue: titles.get(e.blockerId) ?? e.blockerId,
+    })),
+    ...plan.remove.map(e => ({
+      taskId: e.blockedId, actor, field: "dependency.remove", fromValue: titles.get(e.blockerId) ?? e.blockerId, toValue: null,
+    })),
+  ];
+  if (events.length) await tx.taskEvent.createMany({ data: events });
+  return { ok: true, added: plan.add.length, removed: plan.remove.length };
+}
+
+export type DependencyChangeResult =
+  | { ok: true; view: DependencyView }
+  | { ok: false; reason: "not-found" | "blocker-not-found" }
+  | { ok: false; reason: AddDependencyProblem };
+
+/**
+ * Adds "`taskId` is blocked by `blockerId`". Both tasks must exist and not be
+ * archived; self-links, duplicates and cycles are refused. Logged on the
+ * blocked task as `dependency.add` with the blocker's title.
+ */
+export async function addDependency(
+  taskId: string,
+  blockerId: string,
+  actor: string | null = null,
+): Promise<DependencyChangeResult> {
+  const res = await db.$transaction(async tx => {
+    const [task, blocker] = await Promise.all([
+      tx.task.findUnique({ where: { id: taskId },    select: { archived: true } }),
+      tx.task.findUnique({ where: { id: blockerId }, select: { archived: true, title: true } }),
+    ]);
+    if (!task || task.archived) return { ok: false, reason: "not-found" } as const;
+    if (!blocker || blocker.archived) return { ok: false, reason: "blocker-not-found" } as const;
+    // Small teams: the whole graph is a few hundred rows at most.
+    const edges   = await tx.taskDependency.findMany({ select: { blockerId: true, blockedId: true } });
+    const problem = addDependencyProblem(taskId, blockerId, edges);
+    if (problem) return { ok: false, reason: problem } as const;
+    await tx.taskDependency.create({ data: { blockerId, blockedId: taskId, createdBy: actor } });
+    await tx.taskEvent.create({
+      data: { taskId, actor, field: "dependency.add", fromValue: null, toValue: blocker.title },
+    });
+    return { ok: true } as const;
+  }, { isolationLevel: "Serializable" }); // two opposite links at once must not form a cycle (→ P2034, 409)
+  if (!res.ok) return res;
+  return { ok: true, view: (await getDependencies(taskId)) ?? EMPTY_VIEW };
+}
+
+/** Removes "`taskId` is blocked by `blockerId`" (no-op if it does not exist). */
+export async function removeDependency(
+  taskId: string,
+  blockerId: string,
+  actor: string | null = null,
+): Promise<DependencyChangeResult> {
+  const task = await db.task.findUnique({ where: { id: taskId }, select: { archived: true } });
+  if (!task || task.archived) return { ok: false, reason: "not-found" };
+  await db.$transaction(async tx => {
+    const { count } = await tx.taskDependency.deleteMany({ where: { blockerId, blockedId: taskId } });
+    if (count === 0) return;
+    const blocker = await tx.task.findUnique({ where: { id: blockerId }, select: { title: true } });
+    await tx.taskEvent.create({
+      data: { taskId, actor, field: "dependency.remove", fromValue: blocker?.title ?? blockerId, toValue: null },
+    });
+  });
+  return { ok: true, view: (await getDependencies(taskId)) ?? EMPTY_VIEW };
 }
 
 export type PlanTasksResult =

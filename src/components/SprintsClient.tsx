@@ -621,6 +621,7 @@ export default function SprintsClient({ initialSprints, tasks: initialTasks, epi
           epics={epics}
           users={users}
           onClose={() => setDetailId(null)}
+          onOpenTask={setDetailId}
           onSaved={handleTaskSaved}
           showComments={showComments}
           showStoryPoints={showStoryPoints}

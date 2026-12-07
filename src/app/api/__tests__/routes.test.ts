@@ -22,7 +22,12 @@ const data = {
   editTasks:        vi.fn(),
   archiveTasks:     vi.fn(),
   restoreTasks:     vi.fn(),
+  editChecklist:    vi.fn(),
+  getDependencies:  vi.fn(),
+  addDependency:    vi.fn(),
+  removeDependency: vi.fn(),
   notifyAssignee:   vi.fn(),
+  notifyUnblocked:  vi.fn(),
   getSprint:        vi.fn(),
   getSprints:       vi.fn(),
   updateSprint:     vi.fn(),
@@ -47,6 +52,8 @@ const bulkRestoreRoute = await import("../tasks/restore/route");
 const sprintRoute  = await import("../sprints/[id]/route");
 const commentsRoute      = await import("../tasks/[id]/comments/route");
 const notificationsRoute = await import("../notifications/route");
+const checklistRoute     = await import("../tasks/[id]/checklist/route");
+const dependenciesRoute  = await import("../tasks/[id]/dependencies/route");
 
 const admin  = { user: { name: "ada",  role: "admin",  permissions: [] } };
 const member = { user: { name: "bob",  role: "member", permissions: [] } };
@@ -83,6 +90,10 @@ describe("session check", () => {
     ["DELETE /api/sprints/[id]",  () => sprintRoute.DELETE(req("DELETE"), ctx("S1"))],
     ["GET comments",              () => commentsRoute.GET(req("GET"), ctx("t1"))],
     ["POST comments",             () => commentsRoute.POST(req("POST", { body: "hi" }), ctx("t1"))],
+    ["POST checklist",            () => checklistRoute.POST(req("POST", { op: "add", text: "x" }), ctx("t1"))],
+    ["GET dependencies",          () => dependenciesRoute.GET(req("GET"), ctx("t1"))],
+    ["POST dependencies",         () => dependenciesRoute.POST(req("POST", { blocker: "t2" }), ctx("t1"))],
+    ["DELETE dependencies",       () => dependenciesRoute.DELETE(req("DELETE", undefined, "http://test/api/x?blocker=t2"), ctx("t1"))],
     ["GET /api/notifications",    () => notificationsRoute.GET(req("GET"))],
     ["POST /api/notifications",   () => notificationsRoute.POST(req("POST"))],
   ])("%s → 401 without session, no data access", async (_name, call) => {
@@ -135,6 +146,22 @@ describe("tasks", () => {
     data.updateTask.mockResolvedValue({ id: "t1", assignee: "ada" });
     await taskRoute.PATCH(req("PATCH", { assignee: "ada" }), ctx("t1"));
     expect(data.notifyAssignee).toHaveBeenCalledTimes(1);
+  });
+
+  it("PATCH notifies waiting tasks only when the status changes to done", async () => {
+    data.getTask.mockResolvedValue({ id: "t1", status: "review" });
+    data.updateTask.mockResolvedValue({ id: "t1", status: "done" });
+    await taskRoute.PATCH(req("PATCH", { status: "done" }), ctx("t1"));
+    expect(data.notifyUnblocked).toHaveBeenCalledWith({ id: "t1", status: "done" }, "bob");
+    expect(data.notifyAssignee).not.toHaveBeenCalled();
+
+    vi.clearAllMocks();
+    data.getTask.mockResolvedValue({ id: "t1", status: "done" });
+    await taskRoute.PATCH(req("PATCH", { status: "done" }), ctx("t1"));
+    data.getTask.mockResolvedValue({ id: "t1", status: "todo" });
+    data.updateTask.mockResolvedValue({ id: "t1", status: "review" });
+    await taskRoute.PATCH(req("PATCH", { status: "review" }), ctx("t1"));
+    expect(data.notifyUnblocked).not.toHaveBeenCalled();
   });
 
   it("PATCH without assignee does not load the old task", async () => {
@@ -379,6 +406,30 @@ describe("bulk restore (POST /api/tasks/restore)", () => {
   });
 });
 
+describe("checklist (POST /api/tasks/[id]/checklist)", () => {
+  it("passes the parsed op and actor to the data layer and returns the task", async () => {
+    data.editChecklist.mockResolvedValue({ ok: true, task: { id: "t1", body: "- [x] a" } });
+    const res = await checklistRoute.POST(req("POST", { op: "toggle", index: 0, text: "a", checked: true }), ctx("t1"));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ id: "t1", body: "- [x] a" });
+    expect(data.editChecklist).toHaveBeenCalledWith("t1", { op: "toggle", index: 0, text: "a", checked: true }, "bob");
+  });
+
+  it("rejects invalid ops with 400 without touching data", async () => {
+    const res = await checklistRoute.POST(req("POST", { op: "add", text: " " }), ctx("t1"));
+    expect(res.status).toBe(400);
+    expect((await checklistRoute.POST(req("POST", "not json"), ctx("t1"))).status).toBe(400);
+    expect(data.editChecklist).not.toHaveBeenCalled();
+  });
+
+  it("maps not-found to 404 and conflict to 409", async () => {
+    data.editChecklist.mockResolvedValueOnce({ ok: false, reason: "not-found" });
+    expect((await checklistRoute.POST(req("POST", { op: "add", text: "x" }), ctx("t9"))).status).toBe(404);
+    data.editChecklist.mockResolvedValueOnce({ ok: false, reason: "conflict" });
+    expect((await checklistRoute.POST(req("POST", { op: "remove", index: 0, text: "x" }), ctx("t1"))).status).toBe(409);
+  });
+});
+
 describe("archive / restore rights", () => {
   it("members without canDelete get 403", async () => {
     expect((await taskRoute.DELETE(req("DELETE"), ctx("t1"))).status).toBe(403);
@@ -579,5 +630,57 @@ describe("notifications", () => {
     const res = await notificationsRoute.POST(req("POST", body));
     expect(res.status).toBe(400);
     expect(data.markNotificationsRead).not.toHaveBeenCalled();
+  });
+});
+
+describe("dependencies (/api/tasks/[id]/dependencies)", () => {
+  const view = { blockedBy: [{ id: "t2", title: "B", status: "todo", archived: false }], blocks: [], blocked: true };
+
+  it("GET returns the view, 404 for unknown tasks", async () => {
+    data.getDependencies.mockResolvedValueOnce(view);
+    const res = await dependenciesRoute.GET(req("GET"), ctx("t1"));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(view);
+    expect(data.getDependencies).toHaveBeenCalledWith("t1");
+    data.getDependencies.mockResolvedValueOnce(null);
+    expect((await dependenciesRoute.GET(req("GET"), ctx("t9"))).status).toBe(404);
+  });
+
+  it("POST passes task, trimmed blocker and actor, answers 201 with the view", async () => {
+    data.addDependency.mockResolvedValue({ ok: true, view });
+    const res = await dependenciesRoute.POST(req("POST", { blocker: " t2 " }), ctx("t1"));
+    expect(res.status).toBe(201);
+    expect(await res.json()).toEqual(view);
+    expect(data.addDependency).toHaveBeenCalledWith("t1", "t2", "bob");
+  });
+
+  it("POST validates the body before touching data", async () => {
+    expect((await dependenciesRoute.POST(req("POST", {}), ctx("t1"))).status).toBe(400);
+    expect((await dependenciesRoute.POST(req("POST", "not json"), ctx("t1"))).status).toBe(400);
+    expect(data.addDependency).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["not-found", 404], ["blocker-not-found", 400], ["self", 400], ["cycle", 400], ["too-many", 400], ["duplicate", 409],
+  ])("POST maps %s → %i", async (reason, status) => {
+    data.addDependency.mockResolvedValueOnce({ ok: false, reason });
+    const res = await dependenciesRoute.POST(req("POST", { blocker: "t2" }), ctx("t1"));
+    expect(res.status).toBe(status);
+    expect(typeof (await res.json()).error).toBe("string");
+  });
+
+  it("DELETE reads the blocker from the query and returns the view", async () => {
+    data.removeDependency.mockResolvedValue({ ok: true, view });
+    const res = await dependenciesRoute.DELETE(req("DELETE", undefined, "http://test/api/x?blocker=t2"), ctx("t1"));
+    expect(res.status).toBe(200);
+    expect(data.removeDependency).toHaveBeenCalledWith("t1", "t2", "bob");
+    expect((await dependenciesRoute.DELETE(req("DELETE"), ctx("t1"))).status).toBe(400);
+    data.removeDependency.mockResolvedValueOnce({ ok: false, reason: "not-found" });
+    expect((await dependenciesRoute.DELETE(req("DELETE", undefined, "http://test/api/x?blocker=t2"), ctx("t9"))).status).toBe(404);
+  });
+
+  it("maps unexpected errors (e.g. serialization failure) without leaking internals", async () => {
+    data.addDependency.mockRejectedValueOnce(Object.assign(new Error("boom"), { code: "P2034" }));
+    expect((await dependenciesRoute.POST(req("POST", { blocker: "t2" }), ctx("t1"))).status).toBe(409);
   });
 });

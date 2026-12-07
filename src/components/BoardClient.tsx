@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useCallback, useEffect } from "react";
+import { useState, useRef, useCallback, useEffect, useMemo } from "react";
 import type { Task, Sprint, Epic, BoardSettings } from "@/lib/data";
 import { setCookie } from "@/lib/cookies";
 import { usePersistentFilter } from "@/hooks/usePersistentFilter";
@@ -8,6 +8,13 @@ import { collectTags, matchesTag, normalizeTag, parseTagInput } from "@/lib/tags
 import { ASSIGNEE_ME, ASSIGNEE_NONE, assigneeOptions, matchesAssignee, toggleAssigneeFilter } from "@/lib/assignee-filter";
 import TaskDetailModal from "@/components/TaskDetailModal";
 import TagChips from "@/components/TagChips";
+import { ChecklistBadge } from "@/components/TaskBodyView";
+import { BlockedBadge } from "@/components/TaskDependencies";
+import {
+  applyDependencyView, blockedMoveWarning, openBlockersOf,
+  type DependencyEdge, type DependencyView,
+} from "@/lib/dependencies";
+import { bodyWithoutChecklist, checklistProgress } from "@/lib/checklist";
 
 interface Props {
   initialTasks: Task[];
@@ -18,6 +25,8 @@ interface Props {
   boardSettings?: BoardSettings;
   /** Username of the signed-in user, for the "Me" assignee filter. */
   currentUser?: string;
+  /** "Blocked by" edges of all active tasks (⛔ badges, drag warning). */
+  dependencies?: DependencyEdge[];
 }
 
 const COLUMNS = [
@@ -39,6 +48,7 @@ function TaskCard({
   onTagSelect,
   activeAssignee,
   onAssigneeSelect,
+  blockers,
 }: {
   task: Task;
   epicMap: Record<string, Epic>;
@@ -49,8 +59,12 @@ function TaskCard({
   onTagSelect: (tag: string) => void;
   activeAssignee: boolean;
   onAssigneeSelect: (assignee: string) => void;
+  /** Open blockers of this task (empty = not blocked). */
+  blockers: readonly Task[];
 }) {
-  const epic = task.epic ? epicMap[task.epic] : null;
+  const epic     = task.epic ? epicMap[task.epic] : null;
+  const progress = checklistProgress(task.body);
+  const preview  = progress ? bodyWithoutChecklist(task.body) : task.body;
 
   return (
     <div
@@ -76,9 +90,9 @@ function TaskCard({
           ⤢
         </button>
       </div>
-      {task.body && (
+      {preview && (
         <p className="text-[10px] text-dim leading-relaxed mb-2 line-clamp-2">
-          {task.body}
+          {preview}
         </p>
       )}
       {task.tags.length > 0 && (
@@ -88,6 +102,8 @@ function TaskCard({
       )}
       <div className="flex items-center gap-1.5 flex-wrap">
         <span className={`prio prio-${task.priority}`} />
+        <BlockedBadge blockers={blockers} />
+        <ChecklistBadge progress={progress} />
         {showStoryPoints && task.estimate != null && (
           <span className="text-[9px] text-muted bg-overlay border border-divider px-1 rounded-[1px]">
             {task.estimate}pt
@@ -264,13 +280,20 @@ function NewTaskModal({
 
 // ─── Main Board Client ─────────────────────────────────────────
 
-export default function BoardClient({ initialTasks, sprints, epics, users, initialSprint, boardSettings, currentUser }: Props) {
+export default function BoardClient({
+  initialTasks, sprints, epics, users, initialSprint, boardSettings, currentUser, dependencies = [],
+}: Props) {
   const showStoryPoints = boardSettings?.showStoryPoints ?? true;
   const showComments    = boardSettings?.showComments    ?? true;
   const [tasks, setTasks]     = useState<Task[]>(initialTasks);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [showNew, setShowNew]   = useState(false);
   const [dragOver, setDragOver] = useState<string | null>(null);
+  const [edges, setEdges]       = useState<DependencyEdge[]>(dependencies);
+
+  // Derived from the current task list, so a blocker dragged to Done frees its tasks at once.
+  const tasksById   = useMemo(() => new Map(tasks.map(t => [t.id, t])), [tasks]);
+  const blockersFor = useCallback((id: string) => openBlockersOf(id, edges, tasksById), [edges, tasksById]);
 
   // Sprint selection: use server-provided cookie value if still open, fall back to active sprint.
   const [selectedSprint, setSelectedSprint] = useState(() => {
@@ -333,6 +356,14 @@ export default function BoardClient({ initialTasks, sprints, epics, users, initi
     dragState.current = null;
 
     const { id, status: prevStatus } = drag;
+    if (colId === prevStatus) return;
+
+    // Blocked tasks may still move – but starting one deserves a second thought.
+    if (colId === "in-progress") {
+      const blockers = blockersFor(id);
+      const task     = tasksById.get(id);
+      if (task && blockers.length > 0 && !confirm(blockedMoveWarning(task.title, blockers))) return;
+    }
 
     setTasks(prev => prev.map(t =>
       t.id === id ? { ...t, status: colId as Task["status"] } : t
@@ -349,6 +380,10 @@ export default function BoardClient({ initialTasks, sprints, epics, users, initi
         t.id === id ? { ...t, status: prevStatus } : t
       ));
     }
+  }, [blockersFor, tasksById]);
+
+  const handleDependenciesChanged = useCallback((taskId: string, view: DependencyView) => {
+    setEdges(prev => applyDependencyView(prev, taskId, view));
   }, []);
 
   const handleTaskSaved = useCallback((updated: Task) => {
@@ -504,6 +539,7 @@ export default function BoardClient({ initialTasks, sprints, epics, users, initi
                     onTagSelect={setFilterTag}
                     activeAssignee={!!filterAssignee && matchesAssignee(task, filterAssignee, currentUser)}
                     onAssigneeSelect={a => setFilterAssignee(toggleAssigneeFilter(filterAssignee, a, currentUser))}
+                    blockers={blockersFor(task.id)}
                   />
                 ))}
                 {isOver && (
@@ -523,6 +559,8 @@ export default function BoardClient({ initialTasks, sprints, epics, users, initi
           epics={epics}
           users={users}
           onClose={() => setDetailId(null)}
+          onOpenTask={setDetailId}
+          onDependenciesChanged={handleDependenciesChanged}
           onSaved={handleTaskSaved}
           showComments={showComments}
           showStoryPoints={showStoryPoints}

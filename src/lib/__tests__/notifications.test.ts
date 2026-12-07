@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ASSIGNED_MESSAGE, assignmentNotification, commentNotifications, notificationKind, parseMarkRead,
-  parseNotificationQuery,
+  parseNotificationQuery, unblockedNotifications,
 } from "../notifications";
 
 const task = { id: "t1", title: "Fix login", assignee: "anna" };
@@ -123,5 +123,30 @@ describe("parseNotificationQuery", () => {
     for (const s of ["count=all", "count=", "before=", "before=%20", `before=${"x".repeat(101)}`, "count=unread&before=n1"]) {
       expect(q(s).ok).toBe(false);
     }
+  });
+});
+
+describe("unblockedNotifications", () => {
+  const done = { id: "b1", title: "Set up DB" };
+  const dep = (id: string, assignee: string | null, blockers: { id: string; status: string; archived?: boolean }[], status = "todo") =>
+    ({ id, title: id.toUpperCase(), status, assignee, blockers: blockers.map(b => ({ archived: false, ...b })) });
+
+  it("notifies the assignee when the finished task was the last open blocker", () => {
+    const drafts = unblockedNotifications(done, [
+      dep("t1", "anna", [{ id: "b1", status: "done" }, { id: "b2", status: "done" }, { id: "b3", status: "todo", archived: true }]),
+    ], "jason");
+    expect(drafts).toEqual([{
+      recipient: "anna", taskId: "t1", taskTitle: "T1", commentAuthor: "jason",
+      commentBody: "finished “Set up DB” – nothing blocks this task anymore", kind: "unblocked",
+    }]);
+  });
+
+  it("skips tasks with another open blocker, no assignee, the actor as assignee, or done tasks", () => {
+    expect(unblockedNotifications(done, [
+      dep("t1", "anna", [{ id: "b1", status: "done" }, { id: "b2", status: "review" }]),
+      dep("t2", null,   [{ id: "b1", status: "done" }]),
+      dep("t3", "jason", [{ id: "b1", status: "done" }]),
+      dep("t4", "anna", [{ id: "b1", status: "done" }], "done"),
+    ], "jason")).toEqual([]);
   });
 });

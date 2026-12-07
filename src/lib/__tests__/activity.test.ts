@@ -131,3 +131,16 @@ describe("groupActivity", () => {
     expect(groupActivity([])).toEqual([]);
   });
 });
+
+describe("describeEvent – checklist", () => {
+  const ev = (field: string, fromValue: string | null, toValue: string | null) => ({ field, fromValue, toValue });
+  it("describes checklist edits with the item text", () => {
+    expect(describeEvent(ev("checklist.check", null, "tests"))).toBe("checked “tests”");
+    expect(describeEvent(ev("checklist.uncheck", null, "tests"))).toBe("unchecked “tests”");
+    expect(describeEvent(ev("checklist.add", null, "a"))).toBe("added checklist item “a”");
+    expect(describeEvent(ev("checklist.remove", "a", null))).toBe("removed checklist item “a”");
+    expect(describeEvent(ev("checklist.rename", "a", "b"))).toBe("renamed checklist item “a” to “b”");
+    expect(describeEvent(ev("dependency.add", null, "Setup DB"))).toBe("marked as blocked by “Setup DB”");
+    expect(describeEvent(ev("dependency.remove", "Setup DB", null))).toBe("removed blocker “Setup DB”");
+  });
+});
