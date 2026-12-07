@@ -6,7 +6,7 @@ Schlankes, selbst gehostetes Sprint-Board für kleine Teams – mit Zwei-Wege-Sy
 
 - **Dashboard** mit aktivem Sprint, Fortschritt, **Burndown** (Story Points pro Tag + Ideallinie) und eigenen Aufgaben
 - **Board** (Kanban: backlog → todo → in-progress → review → done)
-- **Filter** in Board und Backlog nach Epic, Priorität und Tag (merkt sich die letzte Auswahl); Tags erscheinen als Chips auf Karten/Zeilen, Klick auf einen Chip filtert danach
+- **Filter** in Board und Backlog nach Epic, Priorität, Tag und Assignee (merkt sich die letzte Auswahl); Tags erscheinen als Chips auf Karten/Zeilen, Klick auf einen Chip filtert danach. Assignee-Filter mit „Me“ (immer der angemeldete User), „Unassigned“ und jeder Person; Klick auf `@name` auf Karte/Zeile filtert nach dieser Person, erneuter Klick hebt das auf
 - **Backlog**, **Sprints** (planen, aktivieren, abschließen, geplante Sprints löschen) und **Epics**
   - Sprint-Planung direkt im Backlog: Spalte „Sprint“ weist einen Task per Auswahl einem aktiven/geplanten Sprint zu (Status bleibt `backlog`, wie im Task-Dialog); Filter „Sprint“ (alle / ohne Sprint / ein Sprint) zeigt für den gewählten Sprint den Planungshinweis „Planned X pts · Ø Y pts“ (alle Tasks des Sprints, auch bereits gestartete)
   - Mehrfachauswahl im Backlog: Checkboxen (inkl. „alle sichtbaren“) und Leiste „N selected · X pts → Plan into sprint…“ planen mehrere Tasks auf einmal ein oder nehmen sie aus dem Sprint (`POST /api/tasks/plan` mit `{ ids, sprint }`, alles oder nichts in einer Transaktion, max. 200 Tasks; geschlossene Sprints → 409)
@@ -113,6 +113,7 @@ src/components/    Client-Komponenten der einzelnen Ansichten
 src/lib/data.ts    Datenzugriff (Prisma) + Typen
 src/lib/ids.ts     Reine ID-Helfer (getestet)
 src/lib/tags.ts, archive.ts  Tag-Parsing/-Anzeige, Archiv-Suche und Wiederherstellen-Regel (rein, getestet)
+src/lib/assignee-filter.ts   Assignee-Filter für Board/Backlog („Me“, „Unassigned“, Person; rein, getestet)
 src/lib/validation.ts  Payload-Validierung (getestet)
 src/lib/activity.ts    Aktivitätsprotokoll: Diff und Anzeige (getestet)
 src/lib/burndown.ts, sprint-report.ts, velocity.ts  Sprint-Auswertung (rein, getestet)

@@ -1,12 +1,12 @@
 # Roadmap (Vorschlag)
 
-Stand: 2026-12-06. Priorität: **P1** = bald, **P2** = mittelfristig, **P3** = Idee.
+Stand: 2026-12-07. Priorität: **P1** = bald, **P2** = mittelfristig, **P3** = Idee.
 
 ## Qualität & Sicherheit
 
 | Prio | Punkt | Warum |
 |------|-------|-------|
-| P1 | Test-DB + Integrationstests der API-Routen (Postgres in Docker oder `pg-mem`) | Verdrahtung (Session, Rechte, Validierung, Fehler-Mapping) aller API-Routen außer NextAuth ist mit gemockter Daten-/DB-Schicht getestet; die Prisma-Queries selbst (`data.ts`, Admin-Guard-Transaktion, Sync-Upserts) weiterhin nicht |
+| P1 | Test-DB + Integrationstests der API-Routen (Postgres in Docker, `pg-mem` oder `embedded-postgres` – Letzteres braucht ein npm-Postinstall-Skript, siehe TODO-Jason) | Verdrahtung (Session, Rechte, Validierung, Fehler-Mapping) aller API-Routen außer NextAuth ist mit gemockter Daten-/DB-Schicht getestet; die Prisma-Queries selbst (`data.ts`, Admin-Guard-Transaktion, Sync-Upserts) weiterhin nicht |
 | P1 | CI (GitHub Actions): typecheck, test, build | Schutz vor Regressionen bei PRs |
 | P3 | Login-Limit persistent/geteilt (DB oder Redis), falls mehrere Instanzen laufen | Aktuell In-Memory pro Prozess |
 | P3 | Middleware (Edge) prüft nur die Signatur des JWT; Seiten/APIs prüfen die DB. Falls nötig: kurzer In-Memory-Cache für den User-Lookup, wenn die zusätzliche Query pro `auth()` messbar wird | Ein indizierter Lookup pro Request ist für kleine Teams unkritisch |
@@ -21,12 +21,14 @@ Stand: 2026-12-06. Priorität: **P1** = bald, **P2** = mittelfristig, **P3** = I
 | P3 | Notifications: alte Zeilen ohne `kind` einmalig per Skript nachtragen, dann die Text-Ableitung entfernen; Aufbewahrung (gelesene nach X Tagen löschen) |
 | P3 | Velocity nach Anzahl Tasks für Teams ohne Story Points |
 | P3 | Backlog: Drag & Drop in einen Sprint; Mehrfachauswahl auch auf dem Board |
+| P3 | „Me“-Filter auch im Command Palette (Schnellsprung „Meine Tasks“) und Assignee-Filter in der Archiv-Ansicht |
 | P3 | Aufbewahrung des Aktivitätsprotokolls (aktuell unbegrenzt) |
 | P3 | Epics löschen mit Recht `canDelete` statt nur Admin (wie Sprints/Archiv) – Produktentscheidung, siehe TODO-Jason |
 | P3 | Obsidian-Plugin im selben Repo/Monorepo dokumentieren und versionieren |
 
 ## Erledigt
 
+- 2026-12-07: Assignee-Filter in Board und Backlog („Me“ = angemeldeter User, „Unassigned“, jede Person inkl. ehemaliger Assignees; Klick auf `@name` filtert/hebt auf; reine Logik in `src/lib/assignee-filter.ts`)
 - 2026-12-06: Notifications: eigene Spalte `kind` (assigned/mention/comment, alte Zeilen weiter per Text abgeleitet), „Load older“ (`GET /api/notifications?before=<id>`), Filter „Unread only“; die Glocke zählt jetzt *alle* ungelesenen (`?count=unread`) statt nur die unter den neuesten 30
 - 2026-12-06: Notifications-Seite: Klick öffnet den Task-Dialog direkt dort und markiert nur diesen Eintrag gelesen (`POST /api/notifications` mit `{ ids }`, ohne Body weiter „alle“), Art „mentioned you“/„assigned you“/„commented“ ohne Migration abgeleitet (`notificationKind`), @Mentions hervorgehoben, Glocke aktualisiert sofort; Mention-Farbe im Task-Dialog war unsichtbar (`text-accent` ist eine Hintergrundfarbe) → `text-primary`; Task-Dialog zeigt bei archiviertem/gelöschtem Task eine Meldung statt leer zu bleiben
 - 2026-12-06: Archiv-Mehrfachauswahl: mehrere archivierte Tasks auf einmal wiederherstellen (`POST /api/tasks/restore`, Admin/`canDelete`, alles oder nichts, gleiche Platzierungsregel wie einzeln)

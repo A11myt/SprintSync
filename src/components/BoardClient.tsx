@@ -5,6 +5,7 @@ import type { Task, Sprint, Epic, BoardSettings } from "@/lib/data";
 import { setCookie } from "@/lib/cookies";
 import { usePersistentFilter } from "@/hooks/usePersistentFilter";
 import { collectTags, matchesTag, normalizeTag, parseTagInput } from "@/lib/tags";
+import { ASSIGNEE_ME, ASSIGNEE_NONE, assigneeOptions, matchesAssignee, toggleAssigneeFilter } from "@/lib/assignee-filter";
 import TaskDetailModal from "@/components/TaskDetailModal";
 import TagChips from "@/components/TagChips";
 
@@ -15,6 +16,8 @@ interface Props {
   users: string[];
   initialSprint?: string;
   boardSettings?: BoardSettings;
+  /** Username of the signed-in user, for the "Me" assignee filter. */
+  currentUser?: string;
 }
 
 const COLUMNS = [
@@ -34,6 +37,8 @@ function TaskCard({
   showStoryPoints,
   activeTag,
   onTagSelect,
+  activeAssignee,
+  onAssigneeSelect,
 }: {
   task: Task;
   epicMap: Record<string, Epic>;
@@ -42,6 +47,8 @@ function TaskCard({
   showStoryPoints: boolean;
   activeTag: string;
   onTagSelect: (tag: string) => void;
+  activeAssignee: boolean;
+  onAssigneeSelect: (assignee: string) => void;
 }) {
   const epic = task.epic ? epicMap[task.epic] : null;
 
@@ -95,9 +102,17 @@ function TaskCard({
           <span className="text-[9px] text-orange ml-auto">{task.due.slice(5)}</span>
         )}
         {task.assignee && (
-          <span className="text-[9px] text-dim ml-auto font-mono">
+          <button
+            type="button"
+            onClick={e => { e.stopPropagation(); onAssigneeSelect(task.assignee!); }}
+            title={activeAssignee ? "Show everyone" : `Only tasks of @${task.assignee}`}
+            aria-pressed={activeAssignee}
+            className={`text-[9px] ml-auto font-mono bg-transparent border-0 p-0 cursor-pointer
+                        transition-colors hover:text-primary
+                        ${activeAssignee ? "text-primary" : "text-dim"}`}
+          >
             @{task.assignee}
-          </span>
+          </button>
         )}
       </div>
     </div>
@@ -249,7 +264,7 @@ function NewTaskModal({
 
 // ─── Main Board Client ─────────────────────────────────────────
 
-export default function BoardClient({ initialTasks, sprints, epics, users, initialSprint, boardSettings }: Props) {
+export default function BoardClient({ initialTasks, sprints, epics, users, initialSprint, boardSettings, currentUser }: Props) {
   const showStoryPoints = boardSettings?.showStoryPoints ?? true;
   const showComments    = boardSettings?.showComments    ?? true;
   const [tasks, setTasks]     = useState<Task[]>(initialTasks);
@@ -269,6 +284,7 @@ export default function BoardClient({ initialTasks, sprints, epics, users, initi
   const [filterEpic,     setFilterEpic]     = usePersistentFilter("board_filterEpic");
   const [filterPriority, setFilterPriority] = usePersistentFilter("board_filterPriority");
   const [filterTag,      setFilterTag]      = usePersistentFilter("board_filterTag");
+  const [filterAssignee, setFilterAssignee] = usePersistentFilter("board_filterAssignee");
   const [filterSearch,   setFilterSearch]   = useState("");
 
   // Stores the dragged task's id and previous status so a failed PATCH can be rolled back
@@ -288,11 +304,13 @@ export default function BoardClient({ initialTasks, sprints, epics, users, initi
       : tasks.filter(t => t.status !== "backlog" && (!t.sprint || !closedSprintIds.has(t.sprint)));
 
   const allTags = collectTags(boardTasks);
+  const assigneeNames = assigneeOptions(users, boardTasks, currentUser, filterAssignee);
 
   const filteredTasks = boardTasks.filter(t => {
     if (filterEpic     && t.epic     !== filterEpic)     return false;
     if (filterPriority && t.priority !== filterPriority) return false;
     if (!matchesTag(t, filterTag))                     return false;
+    if (!matchesAssignee(t, filterAssignee, currentUser)) return false;
     if (filterSearch   && !t.title.toLowerCase().includes(filterSearch.toLowerCase())) return false;
     return true;
   });
@@ -341,7 +359,7 @@ export default function BoardClient({ initialTasks, sprints, epics, users, initi
     setTasks(prev => [task, ...prev]);
   }, []);
 
-  const hasFilter = filterEpic || filterPriority || filterTag || filterSearch;
+  const hasFilter = filterEpic || filterPriority || filterTag || filterAssignee || filterSearch;
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
@@ -412,6 +430,17 @@ export default function BoardClient({ initialTasks, sprints, epics, users, initi
             )}
           </select>
         )}
+        <select
+          value={filterAssignee}
+          onChange={e => setFilterAssignee(e.target.value)}
+          className="field-input py-1 text-2xs w-32"
+          aria-label="Filter by assignee"
+        >
+          <option value="">All Assignees</option>
+          {currentUser && <option value={ASSIGNEE_ME}>Me (@{currentUser})</option>}
+          <option value={ASSIGNEE_NONE}>Unassigned</option>
+          {assigneeNames.map(u => <option key={u} value={u}>@{u}</option>)}
+        </select>
         <input
           type="text"
           value={filterSearch}
@@ -422,7 +451,7 @@ export default function BoardClient({ initialTasks, sprints, epics, users, initi
         {hasFilter && (
           <button
             className="btn-ghost py-1 text-2xs"
-            onClick={() => { setFilterEpic(""); setFilterPriority(""); setFilterTag(""); setFilterSearch(""); }}
+            onClick={() => { setFilterEpic(""); setFilterPriority(""); setFilterTag(""); setFilterAssignee(""); setFilterSearch(""); }}
           >
             ✕ Reset
           </button>
@@ -473,6 +502,8 @@ export default function BoardClient({ initialTasks, sprints, epics, users, initi
                     showStoryPoints={showStoryPoints}
                     activeTag={filterTag}
                     onTagSelect={setFilterTag}
+                    activeAssignee={!!filterAssignee && matchesAssignee(task, filterAssignee, currentUser)}
+                    onAssigneeSelect={a => setFilterAssignee(toggleAssigneeFilter(filterAssignee, a, currentUser))}
                   />
                 ))}
                 {isOver && (

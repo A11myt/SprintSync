@@ -9,6 +9,7 @@ import { pruneSelected, selectionState, toggleSelected } from "@/lib/bulk-plan";
 import { applyBulkEdit, type BulkEditPatch } from "@/lib/bulk-edit";
 import { PRIORITIES } from "@/lib/validation";
 import { usePersistentFilter } from "@/hooks/usePersistentFilter";
+import { ASSIGNEE_ME, ASSIGNEE_NONE, assigneeOptions, matchesAssignee, toggleAssigneeFilter } from "@/lib/assignee-filter";
 import { collectTags, matchesTag, normalizeTag, parseTagInput } from "@/lib/tags";
 import TaskDetailModal from "@/components/TaskDetailModal";
 import TagChips from "@/components/TagChips";
@@ -23,6 +24,8 @@ interface Props {
   reports?: Record<string, SprintReport>;
   /** Admin or `canDelete`: shows "Archive" in the bulk bar. */
   canArchive?: boolean;
+  /** Username of the signed-in user, for the "Me" assignee filter. */
+  currentUser?: string;
 }
 
 // ─── New Task Modal ────────────────────────────────────────────
@@ -155,7 +158,7 @@ function NewTaskModal({
 const CLEAR = " clear";
 const PRIORITY_LABEL: Record<Priority, string> = { low: "Low", medium: "Medium", high: "High", urgent: "Urgent" };
 
-export default function BacklogClient({ initialTasks, sprints, epics, users, boardSettings, reports, canArchive = false }: Props) {
+export default function BacklogClient({ initialTasks, sprints, epics, users, boardSettings, reports, canArchive = false, currentUser }: Props) {
   const showStoryPoints = boardSettings?.showStoryPoints ?? true;
   const [tasks, setTasks]       = useState<Task[]>(initialTasks);
   const [detailId, setDetailId] = useState<string | null>(null);
@@ -170,6 +173,7 @@ export default function BacklogClient({ initialTasks, sprints, epics, users, boa
   const [filterPriority, setFilterPriority] = usePersistentFilter("backlog_filterPriority");
   const [filterTag,      setFilterTag]      = usePersistentFilter("backlog_filterTag");
   const [filterSprint,   setFilterSprint]   = usePersistentFilter("backlog_filterSprint");
+  const [filterAssignee, setFilterAssignee] = usePersistentFilter("backlog_filterAssignee");
 
   const epicMap   = Object.fromEntries(epics.map(e => [e.id, e]));
   const sprintMap = Object.fromEntries(sprints.map(s => [s.id, s]));
@@ -179,7 +183,9 @@ export default function BacklogClient({ initialTasks, sprints, epics, users, boa
   // A persisted filter may point at a sprint that was closed/deleted meanwhile.
   const selectedSprint = filterSprint && filterSprint !== NO_SPRINT ? sprintMap[filterSprint] : undefined;
 
-  const allTags = collectTags(tasks.filter(t => t.status === "backlog"));
+  const backlogTasks  = tasks.filter(t => t.status === "backlog");
+  const allTags       = collectTags(backlogTasks);
+  const assigneeNames = assigneeOptions(users, backlogTasks, currentUser, filterAssignee);
 
   const filteredTasks = tasks.filter(t => {
     if (t.status !== "backlog")                    return false;
@@ -187,6 +193,7 @@ export default function BacklogClient({ initialTasks, sprints, epics, users, boa
     if (filterPriority && t.priority !== filterPriority) return false;
     if (!matchesTag(t, filterTag))                     return false;
     if (!matchesSprintFilter(t, filterSprint))         return false;
+    if (!matchesAssignee(t, filterAssignee, currentUser)) return false;
     return true;
   });
 
@@ -340,7 +347,7 @@ export default function BacklogClient({ initialTasks, sprints, epics, users, boa
     return () => window.removeEventListener("vaultboard:new-task", h);
   }, []);
 
-  const hasFilter = filterEpic || filterPriority || filterTag || filterSprint;
+  const hasFilter = filterEpic || filterPriority || filterTag || filterSprint || filterAssignee;
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
@@ -409,10 +416,21 @@ export default function BacklogClient({ initialTasks, sprints, epics, users, boa
             <option value={selectedSprint.id}>{selectedSprint.title} (closed)</option>
           )}
         </select>
+        <select
+          value={filterAssignee}
+          onChange={e => setFilterAssignee(e.target.value)}
+          className="field-input py-1 text-2xs w-32"
+          aria-label="Filter by assignee"
+        >
+          <option value="">All Assignees</option>
+          {currentUser && <option value={ASSIGNEE_ME}>Me (@{currentUser})</option>}
+          <option value={ASSIGNEE_NONE}>Unassigned</option>
+          {assigneeNames.map(u => <option key={u} value={u}>@{u}</option>)}
+        </select>
         {hasFilter && (
           <button
             className="btn-ghost py-1 text-2xs"
-            onClick={() => { setFilterEpic(""); setFilterPriority(""); setFilterTag(""); setFilterSprint(""); }}
+            onClick={() => { setFilterEpic(""); setFilterPriority(""); setFilterTag(""); setFilterSprint(""); setFilterAssignee(""); }}
           >
             ✕ Reset
           </button>
@@ -617,7 +635,17 @@ export default function BacklogClient({ initialTasks, sprints, epics, users, boa
                     </td>
                     <td className="px-3 py-2.5 hidden md:table-cell">
                       {task.assignee
-                        ? <span className="text-2xs text-muted">@{task.assignee}</span>
+                        ? (
+                          <button
+                            type="button"
+                            onClick={e => { e.stopPropagation(); setFilterAssignee(toggleAssigneeFilter(filterAssignee, task.assignee!, currentUser)); }}
+                            title={`Only tasks of @${task.assignee} (click again for everyone)`}
+                            className={`text-2xs bg-transparent border-0 p-0 cursor-pointer transition-colors hover:text-primary
+                                        ${filterAssignee && matchesAssignee(task, filterAssignee, currentUser) ? "text-primary" : "text-muted"}`}
+                          >
+                            @{task.assignee}
+                          </button>
+                        )
                         : <span className="text-dim text-2xs">—</span>}
                     </td>
                     <td className="px-3 py-2.5 text-2xs text-muted hidden md:table-cell">

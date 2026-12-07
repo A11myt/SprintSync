@@ -31,6 +31,7 @@ export default async function BoardPage() {
         users={users}
         initialSprint={storedSprint}
         boardSettings={boardSettings}
+        currentUser={session.user?.name ?? undefined}
       />
     </AppLayout>
   );
