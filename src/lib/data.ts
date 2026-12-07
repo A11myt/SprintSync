@@ -20,8 +20,8 @@ import { detachFromDeletedSprint, sprintDeleteBlocker } from "./sprint-delete";
 import { MAX_TAGS, storedBoardSettings } from "./validation";
 import { applyChecklistOp, type ChecklistOp } from "./checklist";
 import {
-  addDependencyProblem, dependencyView,
-  type AddDependencyProblem, type DependencyEdge, type DependencyTask, type DependencyView,
+  addDependencyProblem, dependencyView, planSyncDependencies,
+  type AddDependencyProblem, type SyncBlockers, type DependencyEdge, type DependencyTask, type DependencyView,
 } from "./dependencies";
 
 // ─── Types ────────────────────────────────────────────────────
@@ -289,7 +289,7 @@ export async function getDependencyEdges(): Promise<DependencyEdge[]> {
  * Called after `task` moved to done: notifies the assignees of tasks for which
  * it was the last open blocker. Errors are logged, not thrown.
  */
-export async function notifyUnblocked(task: Task, actor: string | undefined): Promise<void> {
+export async function notifyUnblocked(task: Pick<Task, "id" | "title">, actor: string | undefined): Promise<void> {
   try {
     const rows = await db.taskDependency.findMany({
       where:  { blockerId: task.id, blocked: { archived: false } },
@@ -307,6 +307,43 @@ export async function notifyUnblocked(task: Task, actor: string | undefined): Pr
   } catch (err) {
     console.error("notifyUnblocked failed", err);
   }
+}
+
+/**
+ * Applies the vault's `blockedBy` lists inside the sync transaction (tasks
+ * must already be upserted). Each listed task gets exactly these blockers;
+ * changes are logged like in the UI. Returns errors instead of writing if a
+ * list is invalid (unknown id, self-link, too many, cycle).
+ */
+export async function syncDependencies(
+  tx: Tx,
+  incoming: readonly SyncBlockers[],
+  actor: string,
+): Promise<{ ok: true; added: number; removed: number } | { ok: false; errors: string[] }> {
+  if (incoming.length === 0) return { ok: true, added: 0, removed: 0 };
+  const [edges, tasks] = await Promise.all([
+    tx.taskDependency.findMany({ select: { blockerId: true, blockedId: true } }),
+    tx.task.findMany({ select: { id: true, title: true } }),
+  ]);
+  const titles = new Map(tasks.map(t => [t.id, t.title]));
+  const plan   = planSyncDependencies(edges, incoming, new Set(titles.keys()));
+  if (!plan.ok) return plan;
+  for (const e of plan.remove) {
+    await tx.taskDependency.deleteMany({ where: e });
+  }
+  if (plan.add.length) {
+    await tx.taskDependency.createMany({ data: plan.add.map(e => ({ ...e, createdBy: actor })) });
+  }
+  const events = [
+    ...plan.add.map(e => ({
+      taskId: e.blockedId, actor, field: "dependency.add", fromValue: null, toValue: titles.get(e.blockerId) ?? e.blockerId,
+    })),
+    ...plan.remove.map(e => ({
+      taskId: e.blockedId, actor, field: "dependency.remove", fromValue: titles.get(e.blockerId) ?? e.blockerId, toValue: null,
+    })),
+  ];
+  if (events.length) await tx.taskEvent.createMany({ data: events });
+  return { ok: true, added: plan.add.length, removed: plan.remove.length };
 }
 
 export type DependencyChangeResult =

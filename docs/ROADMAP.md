@@ -24,10 +24,13 @@ Stand: 2026-12-07. Priorität: **P1** = bald, **P2** = mittelfristig, **P3** = I
 | P3 | „Me“-Filter auch im Command Palette (Schnellsprung „Meine Tasks“) und Assignee-Filter in der Archiv-Ansicht |
 | P3 | Aufbewahrung des Aktivitätsprotokolls (aktuell unbegrenzt) |
 | P3 | Epics löschen mit Recht `canDelete` statt nur Admin (wie Sprints/Archiv) – Produktentscheidung, siehe TODO-Jason |
-| P3 | Obsidian-Plugin im selben Repo/Monorepo dokumentieren und versionieren |
+| P3 | Obsidian-Plugin im selben Repo/Monorepo dokumentieren und versionieren; `blockedBy` im Frontmatter lesen/schreiben (API steht) |
+| P3 | Abhängigkeiten: Filter „nur blockierte“ / „nur startbereite“ in Board und Backlog; Abhängigkeiten im Sprint-Bericht |
+| P3 | Checklisten: Punkte per Drag & Drop umsortieren; Fortschritt optional in die Burndown-Berechnung einbeziehen |
 
 ## Erledigt
 
+- 2026-12-07: Task-Struktur: Checklisten im Beschreibungstext (abhaken/hinzufügen/umbenennen/entfernen, `☑ 2/5`), Abhängigkeiten „blocked by“ (Modell `TaskDependency`, keine Zyklen, `⛔ blocked`, Rückfrage beim Start, Benachrichtigung „unblocked“), `blockedBy` im Obsidian-Sync (beide Richtungen, fehlendes Feld = unverändert)
 - 2026-12-07: Assignee-Filter in Board und Backlog („Me“ = angemeldeter User, „Unassigned“, jede Person inkl. ehemaliger Assignees; Klick auf `@name` filtert/hebt auf; reine Logik in `src/lib/assignee-filter.ts`)
 - 2026-12-06: Notifications: eigene Spalte `kind` (assigned/mention/comment, alte Zeilen weiter per Text abgeleitet), „Load older“ (`GET /api/notifications?before=<id>`), Filter „Unread only“; die Glocke zählt jetzt *alle* ungelesenen (`?count=unread`) statt nur die unter den neuesten 30
 - 2026-12-06: Notifications-Seite: Klick öffnet den Task-Dialog direkt dort und markiert nur diesen Eintrag gelesen (`POST /api/notifications` mit `{ ids }`, ohne Body weiter „alle“), Art „mentioned you“/„assigned you“/„commented“ ohne Migration abgeleitet (`notificationKind`), @Mentions hervorgehoben, Glocke aktualisiert sofort; Mention-Farbe im Task-Dialog war unsichtbar (`text-accent` ist eine Hintergrundfarbe) → `text-primary`; Task-Dialog zeigt bei archiviertem/gelöschtem Task eine Meldung statt leer zu bleiben

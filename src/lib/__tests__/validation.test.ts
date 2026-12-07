@@ -165,6 +165,23 @@ describe("parseSyncPayload", () => {
     });
   });
 
+  it("blockedBy: missing → kept as is, null → cleared, list → trimmed ids, else 400", () => {
+    const r = parseSyncPayload({ tasks: [
+      { id: "a", title: "A" },
+      { id: "b", title: "B", blockedBy: null },
+      { id: "c", title: "C", blockedBy: [" a ", "b"] },
+    ] });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect("blockedBy" in r.value.tasks[0]).toBe(false);
+    expect(r.value.tasks[1].blockedBy).toEqual([]);
+    expect(r.value.tasks[2].blockedBy).toEqual(["a", "b"]);
+    for (const bad of ["a", [""], [1], ["x".repeat(101)]]) {
+      const res = parseSyncPayload({ tasks: [{ id: "t", title: "T", blockedBy: bad }] });
+      expect(res).toEqual({ ok: false, errors: ["tasks[0].blockedBy must be a list of task ids"] });
+    }
+  });
+
   it("skips entries without id or title, like before", () => {
     const r = parseSyncPayload({ tasks: [{ title: "no id" }, { id: "x" }, "garbage"] });
     expect(r.ok && r.value.skipped).toBe(3);

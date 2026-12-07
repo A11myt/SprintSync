@@ -200,3 +200,110 @@ export function blockedMoveWarning(title: string, openBlockers: readonly { title
   if (openBlockers.length > 3) names.push(`• … and ${openBlockers.length - 3} more`);
   return `“${title}” is still blocked by:\n${names.join("\n")}\n\nMove it anyway?`;
 }
+
+// ─── Obsidian sync ────────────────────────────────────────────
+
+/** One task's complete blocker list as sent by the vault (`blockedBy` in the frontmatter). */
+export interface SyncBlockers {
+  id:        string;
+  blockedBy: readonly string[];
+}
+
+export type SyncDependencyPlan =
+  | { ok: true; add: DependencyEdge[]; remove: DependencyEdge[] }
+  | { ok: false; errors: string[] };
+
+const edgeKey = (e: DependencyEdge) => `${e.blockerId}\u0000${e.blockedId}`;
+
+/**
+ * Returns one cycle in `edges` as a list of task ids (first id repeated at the
+ * end, e.g. [a, b, a]), or null if the graph has none.
+ */
+export function findCycle(edges: readonly DependencyEdge[]): string[] | null {
+  const next = new Map<string, string[]>();
+  for (const e of edges) {
+    const list = next.get(e.blockerId);
+    if (list) list.push(e.blockedId);
+    else next.set(e.blockerId, [e.blockedId]);
+  }
+  const state = new Map<string, "open" | "done">();
+  for (const start of [...next.keys()].sort()) {
+    if (state.has(start)) continue;
+    // Iterative DFS; `path` holds the current chain of open nodes.
+    const path: string[] = [start];
+    const iters = [0];
+    state.set(start, "open");
+    while (path.length) {
+      const cur  = path[path.length - 1];
+      const outs = next.get(cur) ?? [];
+      const i    = iters[iters.length - 1]++;
+      if (i >= outs.length) {
+        state.set(cur, "done");
+        path.pop();
+        iters.pop();
+        continue;
+      }
+      const n = outs[i];
+      const s = state.get(n);
+      if (s === "open") return [...path.slice(path.indexOf(n)), n];
+      if (!s) {
+        state.set(n, "open");
+        path.push(n);
+        iters.push(0);
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Plans how the vault's `blockedBy` lists change the stored edges. Each listed
+ * task's blockers are replaced by exactly its list; tasks not listed keep
+ * theirs. Self-links, unknown task ids, more than MAX_BLOCKERS blockers and
+ * cycles in the resulting graph reject the whole sync (all-or-nothing).
+ */
+export function planSyncDependencies(
+  edges: readonly DependencyEdge[],
+  incoming: readonly SyncBlockers[],
+  knownTaskIds: ReadonlySet<string>,
+): SyncDependencyPlan {
+  const errors: string[] = [];
+  const replaced = new Set<string>();
+  const wanted: DependencyEdge[] = [];
+  for (const t of incoming) {
+    replaced.add(t.id);
+    const ids = [...new Set(t.blockedBy)];
+    if (ids.length > MAX_BLOCKERS) errors.push(`task ${t.id}: at most ${MAX_BLOCKERS} blockers`);
+    for (const b of ids) {
+      if (b === t.id) errors.push(`task ${t.id}: cannot be blocked by itself`);
+      else if (!knownTaskIds.has(b)) errors.push(`task ${t.id}: unknown blocker "${b}"`);
+      else wanted.push({ blockerId: b, blockedId: t.id });
+    }
+  }
+  if (errors.length) return { ok: false, errors };
+
+  const kept  = edges.filter(e => !replaced.has(e.blockedId));
+  const after = [...kept, ...wanted];
+  const cycle = findCycle(after);
+  if (cycle) return { ok: false, errors: [`blockedBy forms a cycle: ${cycle.join(" → ")}`] };
+
+  const before = new Set(edges.map(edgeKey));
+  const now    = new Set(wanted.map(edgeKey));
+  return {
+    ok:     true,
+    add:    wanted.filter(e => !before.has(edgeKey(e))),
+    remove: edges.filter(e => replaced.has(e.blockedId) && !now.has(edgeKey(e))),
+  };
+}
+
+/** Blocker ids per blocked task, sorted – the `blockedBy` lists of the sync export. */
+export function blockersByTask(edges: readonly DependencyEdge[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const e of edges) {
+    const list = out.get(e.blockedId);
+    if (list) list.push(e.blockerId);
+    else out.set(e.blockedId, [e.blockerId]);
+  }
+  for (const list of out.values()) list.sort();
+  return out;
+}

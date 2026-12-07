@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  MAX_BLOCKERS, addDependencyProblem, applyDependencyView, blockedMoveWarning, blockerCandidates, openBlockersOf, blockedTaskIds, dependencyView, isBlocked, isOpenBlocker, parseBlockerId,
+  MAX_BLOCKERS, addDependencyProblem, blockersByTask, findCycle, planSyncDependencies, applyDependencyView, blockedMoveWarning, blockerCandidates, openBlockersOf, blockedTaskIds, dependencyView, isBlocked, isOpenBlocker, parseBlockerId,
   type DependencyEdge, type DependencyTask,
 } from "../dependencies";
 
@@ -131,5 +131,61 @@ describe("openBlockersOf / applyDependencyView / blockedMoveWarning", () => {
     const msg = blockedMoveWarning("Ship", ["A", "B", "C", "D", "E"].map(title => ({ title })));
     expect(msg).toContain("• C\n• … and 2 more");
     expect(msg).not.toContain("• D");
+  });
+});
+
+describe("findCycle", () => {
+  it("finds direct and transitive cycles, null for a DAG", () => {
+    expect(findCycle([])).toBeNull();
+    expect(findCycle([e("a", "b"), e("b", "c"), e("a", "c")])).toBeNull();
+    expect(findCycle([e("a", "b"), e("b", "a")])).toEqual(["a", "b", "a"]);
+    expect(findCycle([e("x", "a"), e("a", "b"), e("b", "c"), e("c", "a")])).toEqual(["a", "b", "c", "a"]);
+  });
+});
+
+describe("planSyncDependencies", () => {
+  const known = new Set(["a", "b", "c", "d"]);
+
+  it("replaces the blockers of listed tasks only and returns the difference", () => {
+    const edges = [e("a", "c"), e("b", "c"), e("a", "d")];
+    const plan  = planSyncDependencies(edges, [{ id: "c", blockedBy: ["b", "d", "d"] }], known);
+    expect(plan).toEqual({ ok: true, add: [e("d", "c")], remove: [e("a", "c")] });
+  });
+
+  it("an empty list removes all blockers; an unchanged list changes nothing", () => {
+    const edges = [e("a", "c"), e("b", "c")];
+    expect(planSyncDependencies(edges, [{ id: "c", blockedBy: [] }], known))
+      .toEqual({ ok: true, add: [], remove: edges });
+    expect(planSyncDependencies(edges, [{ id: "c", blockedBy: ["b", "a"] }], known))
+      .toEqual({ ok: true, add: [], remove: [] });
+  });
+
+  it("rejects self-links, unknown ids and too many blockers", () => {
+    const many = Array.from({ length: MAX_BLOCKERS + 1 }, (_, i) => `t${i}`);
+    const plan = planSyncDependencies([], [
+      { id: "a", blockedBy: ["a", "zz"] },
+      { id: "b", blockedBy: many },
+    ], new Set([...known, ...many]));
+    expect(plan).toEqual({ ok: false, errors: [
+      "task a: cannot be blocked by itself",
+      'task a: unknown blocker "zz"',
+      `task b: at most ${MAX_BLOCKERS} blockers`,
+    ] });
+  });
+
+  it("rejects cycles in the resulting graph, also across stored edges", () => {
+    const plan = planSyncDependencies([e("a", "b"), e("b", "c")], [{ id: "a", blockedBy: ["c"] }], known);
+    expect(plan).toEqual({ ok: false, errors: ["blockedBy forms a cycle: a → b → c → a"] });
+    // Replacing the edge that closed the loop is fine.
+    expect(planSyncDependencies([e("a", "b"), e("b", "c")], [
+      { id: "a", blockedBy: ["c"] }, { id: "b", blockedBy: [] },
+    ], known)).toEqual({ ok: true, add: [e("c", "a")], remove: [e("a", "b")] });
+  });
+});
+
+describe("blockersByTask", () => {
+  it("groups sorted blocker ids by blocked task", () => {
+    expect(blockersByTask([e("b", "x"), e("a", "x"), e("a", "y")]))
+      .toEqual(new Map([["x", ["a", "b"]], ["y", ["a"]]]));
   });
 });

@@ -94,6 +94,13 @@ class Fields {
     return v.trim();
   }
 
+  /** List of task ids (non-empty strings, at most 100 chars each), trimmed. */
+  idList(key: string): string[] | undefined {
+    const v = this.input[key];
+    const ok = Array.isArray(v) && v.every(id => typeof id === "string" && id.trim() && id.trim().length <= 100);
+    return ok ? (v as string[]).map(id => id.trim()) : this.fail(key, "must be a list of task ids");
+  }
+
   estimate(key = "estimate"): number | undefined {
     const v = this.input[key];
     if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > MAX_ESTIMATE) {
@@ -296,6 +303,11 @@ export interface SyncTask {
   id: string; title: string; status: TaskStatus; priority: Priority;
   epic: string | null; sprint: string | null; assignee: string | null;
   tags: string[]; estimate: number | null; due: string | null; body: string;
+  /**
+   * Complete list of blocker task ids. Missing = keep the stored blockers
+   * (older vault plugins don't know the field), null/[] = no blockers.
+   */
+  blockedBy?: string[];
 }
 export interface SyncPayload {
   epics:   SyncEpic[];
@@ -372,10 +384,19 @@ export function parseSyncPayload(body: unknown): Result<SyncPayload> {
       estimate: f.clearable("estimate", f.estimate),
       due:      f.clearable("due",      f.date),
       body:     orDefault(t, "body", "", () => f.text("body")),
+      ...syncBlockedBy(f, t),
     });
   });
 
   return errors.length ? { ok: false, errors } : { ok: true, value: out };
+}
+
+/** `blockedBy` of a sync task: absent → {}, null → [], else a list of task ids. */
+function syncBlockedBy(f: Fields, t: Record<string, unknown>): { blockedBy?: string[] } {
+  if (t.blockedBy === undefined) return {};
+  if (t.blockedBy === null) return { blockedBy: [] };
+  const ids = f.idList("blockedBy");
+  return ids ? { blockedBy: ids } : {};
 }
 
 /**
