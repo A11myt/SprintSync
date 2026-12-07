@@ -7,7 +7,7 @@ import type { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { epicIdBase, nextSprintId, uniqueEpicId } from "./ids";
 import {
-  NOTIFICATION_PAGE_SIZE, assignmentNotification, commentNotifications, isNotificationKind,
+  NOTIFICATION_PAGE_SIZE, assignmentNotification, commentNotifications, isNotificationKind, unblockedNotifications,
   type NotificationKind,
 } from "./notifications";
 import { creationEvent, diffTask, snapshotFromRow, type TaskEventView } from "./activity";
@@ -20,8 +20,8 @@ import { detachFromDeletedSprint, sprintDeleteBlocker } from "./sprint-delete";
 import { MAX_TAGS, storedBoardSettings } from "./validation";
 import { applyChecklistOp, type ChecklistOp } from "./checklist";
 import {
-  addDependencyProblem, blockedTaskIds, dependencyView,
-  type AddDependencyProblem, type DependencyTask, type DependencyView,
+  addDependencyProblem, dependencyView,
+  type AddDependencyProblem, type DependencyEdge, type DependencyTask, type DependencyView,
 } from "./dependencies";
 
 // ─── Types ────────────────────────────────────────────────────
@@ -274,13 +274,39 @@ export async function getDependencies(taskId: string): Promise<DependencyView | 
   return dependencyView(taskId, rows, tasks);
 }
 
-/** Ids of all non-archived tasks that currently wait for an open blocker. */
-export async function getBlockedTaskIds(): Promise<string[]> {
-  const rows = await db.taskDependency.findMany({
+/**
+ * All "blocked by" edges whose blocked task is not archived – the board and
+ * backlog derive the ⛔ state from these plus the tasks' current status.
+ */
+export async function getDependencyEdges(): Promise<DependencyEdge[]> {
+  return db.taskDependency.findMany({
     where:  { blocked: { archived: false } },
-    select: { blockerId: true, blockedId: true, blocker: { select: { status: true, archived: true } } },
+    select: { blockerId: true, blockedId: true },
   });
-  return [...blockedTaskIds(rows, new Map(rows.map(r => [r.blockerId, r.blocker])))];
+}
+
+/**
+ * Called after `task` moved to done: notifies the assignees of tasks for which
+ * it was the last open blocker. Errors are logged, not thrown.
+ */
+export async function notifyUnblocked(task: Task, actor: string | undefined): Promise<void> {
+  try {
+    const rows = await db.taskDependency.findMany({
+      where:  { blockerId: task.id, blocked: { archived: false } },
+      select: { blocked: { select: {
+        id: true, title: true, status: true, assignee: true,
+        blockedBy: { select: { blocker: { select: { id: true, status: true, archived: true } } } },
+      } } },
+    });
+    const drafts = unblockedNotifications(
+      task,
+      rows.map(r => ({ ...r.blocked, blockers: r.blocked.blockedBy.map(b => b.blocker) })),
+      actor,
+    );
+    if (drafts.length > 0) await db.notification.createMany({ data: drafts });
+  } catch (err) {
+    console.error("notifyUnblocked failed", err);
+  }
 }
 
 export type DependencyChangeResult =

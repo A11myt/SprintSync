@@ -15,6 +15,8 @@ import TaskDetailModal from "@/components/TaskDetailModal";
 import TagChips from "@/components/TagChips";
 import { ChecklistBadge } from "@/components/TaskBodyView";
 import { checklistProgress } from "@/lib/checklist";
+import { BlockedBadge } from "@/components/TaskDependencies";
+import { applyDependencyView, openBlockersOf, type DependencyEdge, type DependencyView } from "@/lib/dependencies";
 import PlanningHintLine from "@/components/PlanningHintLine";
 
 interface Props {
@@ -28,6 +30,8 @@ interface Props {
   canArchive?: boolean;
   /** Username of the signed-in user, for the "Me" assignee filter. */
   currentUser?: string;
+  /** "Blocked by" edges of all active tasks (⛔ badges). */
+  dependencies?: DependencyEdge[];
 }
 
 // ─── New Task Modal ────────────────────────────────────────────
@@ -160,9 +164,16 @@ function NewTaskModal({
 const CLEAR = " clear";
 const PRIORITY_LABEL: Record<Priority, string> = { low: "Low", medium: "Medium", high: "High", urgent: "Urgent" };
 
-export default function BacklogClient({ initialTasks, sprints, epics, users, boardSettings, reports, canArchive = false, currentUser }: Props) {
+export default function BacklogClient({
+  initialTasks, sprints, epics, users, boardSettings, reports, canArchive = false, currentUser, dependencies = [],
+}: Props) {
   const showStoryPoints = boardSettings?.showStoryPoints ?? true;
   const [tasks, setTasks]       = useState<Task[]>(initialTasks);
+  const [edges, setEdges]       = useState<DependencyEdge[]>(dependencies);
+  const tasksById = useMemo(() => new Map(tasks.map(t => [t.id, t])), [tasks]);
+  const handleDependenciesChanged = useCallback((taskId: string, view: DependencyView) => {
+    setEdges(prev => applyDependencyView(prev, taskId, view));
+  }, []);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [showNew, setShowNew]   = useState(false);
   const [planError, setPlanError] = useState("");
@@ -603,6 +614,7 @@ export default function BacklogClient({ initialTasks, sprints, epics, users, boa
                     <td className="px-3 py-2.5">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-base">{task.title}</span>
+                        <BlockedBadge blockers={openBlockersOf(task.id, edges, tasksById)} />
                         <ChecklistBadge progress={checklistProgress(task.body)} />
                         <TagChips tags={task.tags} activeTag={filterTag} onSelect={setFilterTag} />
                       </div>
@@ -687,6 +699,7 @@ export default function BacklogClient({ initialTasks, sprints, epics, users, boa
           users={users}
           onClose={() => setDetailId(null)}
           onOpenTask={setDetailId}
+          onDependenciesChanged={handleDependenciesChanged}
           onSaved={handleTaskSaved}
         />
       )}

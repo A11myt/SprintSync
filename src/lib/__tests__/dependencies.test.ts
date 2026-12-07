@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  MAX_BLOCKERS, addDependencyProblem, blockerCandidates, blockedTaskIds, dependencyView, isBlocked, isOpenBlocker, parseBlockerId,
+  MAX_BLOCKERS, addDependencyProblem, applyDependencyView, blockedMoveWarning, blockerCandidates, openBlockersOf, blockedTaskIds, dependencyView, isBlocked, isOpenBlocker, parseBlockerId,
   type DependencyEdge, type DependencyTask,
 } from "../dependencies";
 
@@ -107,5 +107,29 @@ describe("blockerCandidates", () => {
   it("returns nothing for an empty query and respects the limit", () => {
     expect(blockerCandidates("t1", "  ", tasks, view)).toEqual([]);
     expect(blockerCandidates("t9", "o", tasks, { blockedBy: [], blocks: [] }, 2)).toHaveLength(2);
+  });
+});
+
+describe("openBlockersOf / applyDependencyView / blockedMoveWarning", () => {
+  const tasks = new Map([t("a"), t("b", "done"), t("x")].map(x => [x.id, x]));
+
+  it("lists only loaded, not-done blockers", () => {
+    const edges = [e("a", "x"), e("b", "x"), e("archived", "x"), e("x", "a")];
+    expect(openBlockersOf("x", edges, tasks).map(x => x.id)).toEqual(["a"]);
+    expect(openBlockersOf("a", edges, tasks).map(x => x.id)).toEqual(["x"]);
+    expect(openBlockersOf("b", edges, tasks)).toEqual([]);
+  });
+
+  it("replaces all edges of a task with the fresh view", () => {
+    const edges = [e("a", "x"), e("x", "b"), e("a", "b")];
+    expect(applyDependencyView(edges, "x", { blockedBy: [t("c")], blocks: [t("d")] }))
+      .toEqual([e("a", "b"), e("c", "x"), e("x", "d")]);
+  });
+
+  it("names up to three blockers in the warning", () => {
+    expect(blockedMoveWarning("Ship", [{ title: "A" }])).toBe("“Ship” is still blocked by:\n• A\n\nMove it anyway?");
+    const msg = blockedMoveWarning("Ship", ["A", "B", "C", "D", "E"].map(title => ({ title })));
+    expect(msg).toContain("• C\n• … and 2 more");
+    expect(msg).not.toContain("• D");
   });
 });

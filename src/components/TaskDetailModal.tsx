@@ -8,6 +8,7 @@ import { useSession } from "next-auth/react";
 import TaskBodyView from "@/components/TaskBodyView";
 import TaskDependencies from "@/components/TaskDependencies";
 import type { ChecklistOp } from "@/lib/checklist";
+import type { DependencyView } from "@/lib/dependencies";
 import type { Task, Sprint, Epic, Comment } from "@/lib/data";
 
 interface Props {
@@ -21,6 +22,8 @@ interface Props {
   showStoryPoints?: boolean;
   /** Opens another task (e.g. a blocker) in place of this one. */
   onOpenTask?:      (id: string) => void;
+  /** Fresh blockers/blocked tasks after a change, so lists can update their ⛔ badges. */
+  onDependenciesChanged?: (taskId: string, view: DependencyView) => void;
 }
 
 export default function TaskDetailModal({
@@ -33,6 +36,7 @@ export default function TaskDetailModal({
   showComments    = true,
   showStoryPoints = true,
   onOpenTask,
+  onDependenciesChanged,
 }: Props) {
   const { data: session } = useSession();
   const isAdmin     = session?.user?.role === "admin";
@@ -262,7 +266,10 @@ export default function TaskDetailModal({
             <TaskDependencies
               taskId={taskId}
               onOpenTask={onOpenTask}
-              onChanged={() => setEvents(null) /* history is stale now; reloaded when open */}
+              onChanged={view => {
+                setEvents(null); // history is stale now; reloaded when open
+                onDependenciesChanged?.(taskId, view);
+              }}
             />
 
             {/* Comments */}

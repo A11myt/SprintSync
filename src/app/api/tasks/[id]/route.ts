@@ -4,7 +4,7 @@
  * DELETE /api/tasks/[id]  → Archive task
  */
 import { NextRequest, NextResponse } from "next/server";
-import { getTask, updateTask, deleteTask, notifyAssignee } from "@/lib/data";
+import { getTask, updateTask, deleteTask, notifyAssignee, notifyUnblocked } from "@/lib/data";
 import { auth } from "@/auth";
 import { canDelete } from "@/lib/permissions";
 import { errorResponse, invalid } from "@/lib/api";
@@ -41,10 +41,16 @@ export async function PATCH(
     if (!parsed.ok) return invalid(parsed.errors);
 
     const actor  = session.user?.name ?? null;
-    const before = parsed.value.assignee !== undefined ? await getTask(id) : null;
+    const before = parsed.value.assignee !== undefined || parsed.value.status !== undefined
+      ? await getTask(id)
+      : null;
     const task   = await updateTask(id, parsed.value, actor);
-    if (before && task.assignee !== before.assignee) {
+    if (before && parsed.value.assignee !== undefined && task.assignee !== before.assignee) {
       await notifyAssignee(task, actor ?? undefined);
+    }
+    // Moving a blocker to done may free the tasks waiting for it.
+    if (before && before.status !== "done" && task.status === "done") {
+      await notifyUnblocked(task, actor ?? undefined);
     }
     return NextResponse.json(task);
   } catch (err) {

@@ -164,3 +164,39 @@ export function blockerCandidates<T extends { id: string; title: string; status:
     .sort((a, b) => Number(a.status === "done") - Number(b.status === "done") || a.title.localeCompare(b.title))
     .slice(0, limit);
 }
+
+/**
+ * Open blockers of `taskId` from all edges and the currently loaded tasks.
+ * Blockers missing from `tasks` are archived (lists only hold active tasks)
+ * and therefore do not block.
+ */
+export function openBlockersOf<T extends { id: string; status: string }>(
+  taskId: string,
+  edges: readonly DependencyEdge[],
+  tasks: ReadonlyMap<string, T>,
+): T[] {
+  return edges
+    .filter(e => e.blockedId === taskId)
+    .map(e => tasks.get(e.blockerId))
+    .filter((t): t is T => !!t && t.status !== "done");
+}
+
+/** Replaces all edges of `taskId` with the ones in a fresh view (after a change in the dialog). */
+export function applyDependencyView(
+  edges: readonly DependencyEdge[],
+  taskId: string,
+  view: Pick<DependencyView, "blockedBy" | "blocks">,
+): DependencyEdge[] {
+  return [
+    ...edges.filter(e => e.blockedId !== taskId && e.blockerId !== taskId),
+    ...view.blockedBy.map(b => ({ blockerId: b.id, blockedId: taskId })),
+    ...view.blocks.map(b => ({ blockerId: taskId, blockedId: b.id })),
+  ];
+}
+
+/** Message for the "move a blocked task to In Progress?" confirmation. */
+export function blockedMoveWarning(title: string, openBlockers: readonly { title: string }[]): string {
+  const names = openBlockers.slice(0, 3).map(b => `• ${b.title}`);
+  if (openBlockers.length > 3) names.push(`• … and ${openBlockers.length - 3} more`);
+  return `“${title}” is still blocked by:\n${names.join("\n")}\n\nMove it anyway?`;
+}

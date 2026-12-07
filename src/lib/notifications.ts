@@ -9,9 +9,9 @@ import type { Result } from "./validation";
 
 export const ASSIGNED_MESSAGE = "assigned this task to you";
 
-export type NotificationKind = "assigned" | "mention" | "comment";
+export type NotificationKind = "assigned" | "mention" | "comment" | "unblocked";
 
-export const NOTIFICATION_KINDS: readonly NotificationKind[] = ["assigned", "mention", "comment"];
+export const NOTIFICATION_KINDS: readonly NotificationKind[] = ["assigned", "mention", "comment", "unblocked"];
 
 /** Notifications per page on /notifications and GET /api/notifications. */
 export const NOTIFICATION_PAGE_SIZE = 30;
@@ -108,6 +108,7 @@ export const NOTIFICATION_KIND_LABEL: Record<NotificationKind, string> = {
   assigned: "assigned you",
   mention:  "mentioned you",
   comment:  "commented",
+  unblocked: "unblocked your task",
 };
 
 /**
@@ -149,4 +150,31 @@ export function parseNotificationQuery(params: URLSearchParams): Result<Notifica
   const id = before.trim();
   if (!id || id.length > 100) return { ok: false, errors: ["before must be a notification id"] };
   return { ok: true, value: { mode: "list", before: id } };
+}
+
+/**
+ * Notifications when `done` (just moved to done) was the last open blocker of
+ * other tasks: their assignee learns the task can go on. Tasks that are done
+ * themselves, still have another open blocker, have no assignee or are
+ * assigned to the actor are skipped.
+ */
+export function unblockedNotifications(
+  done: { id: string; title: string },
+  dependents: readonly {
+    id: string; title: string; status: string; assignee?: string | null;
+    blockers: readonly { id: string; status: string; archived: boolean }[];
+  }[],
+  actor: string | undefined,
+): NotificationDraft[] {
+  return dependents
+    .filter(d => d.assignee && d.assignee !== actor && d.status !== "done")
+    .filter(d => !d.blockers.some(b => b.id !== done.id && !b.archived && b.status !== "done"))
+    .map(d => ({
+      recipient:     d.assignee!,
+      taskId:        d.id,
+      taskTitle:     d.title,
+      commentAuthor: actor ?? "someone",
+      commentBody:   `finished “${done.title}” – nothing blocks this task anymore`,
+      kind:          "unblocked" as const,
+    }));
 }

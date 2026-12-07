@@ -230,3 +230,17 @@ export default function TaskDependencies({
     </div>
   );
 }
+
+/** Small "⛔ blocked" badge for board cards and backlog rows; nothing if `blockers` is empty. */
+export function BlockedBadge({ blockers }: { blockers: readonly { title: string }[] }) {
+  if (blockers.length === 0) return null;
+  return (
+    <span
+      title={`Blocked by: ${blockers.map(b => b.title).join(", ")}`}
+      data-testid="blocked-badge"
+      className="text-[9px] leading-none px-1 py-[2px] rounded-[1px] border border-error/40 text-error whitespace-nowrap"
+    >
+      ⛔ blocked
+    </span>
+  );
+}

@@ -27,6 +27,7 @@ const data = {
   addDependency:    vi.fn(),
   removeDependency: vi.fn(),
   notifyAssignee:   vi.fn(),
+  notifyUnblocked:  vi.fn(),
   getSprint:        vi.fn(),
   getSprints:       vi.fn(),
   updateSprint:     vi.fn(),
@@ -145,6 +146,22 @@ describe("tasks", () => {
     data.updateTask.mockResolvedValue({ id: "t1", assignee: "ada" });
     await taskRoute.PATCH(req("PATCH", { assignee: "ada" }), ctx("t1"));
     expect(data.notifyAssignee).toHaveBeenCalledTimes(1);
+  });
+
+  it("PATCH notifies waiting tasks only when the status changes to done", async () => {
+    data.getTask.mockResolvedValue({ id: "t1", status: "review" });
+    data.updateTask.mockResolvedValue({ id: "t1", status: "done" });
+    await taskRoute.PATCH(req("PATCH", { status: "done" }), ctx("t1"));
+    expect(data.notifyUnblocked).toHaveBeenCalledWith({ id: "t1", status: "done" }, "bob");
+    expect(data.notifyAssignee).not.toHaveBeenCalled();
+
+    vi.clearAllMocks();
+    data.getTask.mockResolvedValue({ id: "t1", status: "done" });
+    await taskRoute.PATCH(req("PATCH", { status: "done" }), ctx("t1"));
+    data.getTask.mockResolvedValue({ id: "t1", status: "todo" });
+    data.updateTask.mockResolvedValue({ id: "t1", status: "review" });
+    await taskRoute.PATCH(req("PATCH", { status: "review" }), ctx("t1"));
+    expect(data.notifyUnblocked).not.toHaveBeenCalled();
   });
 
   it("PATCH without assignee does not load the old task", async () => {
