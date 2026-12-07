@@ -49,24 +49,26 @@ model Invite {
 }
 
 model Task {
-  id        String    @id @default(cuid())
+  id        String           @id @default(cuid())
   title     String
-  status    String    @default("backlog")
-  priority  String    @default("medium")
+  status    String           @default("backlog")
+  priority  String           @default("medium")
   epicId    String?
-  epic      Epic?     @relation(fields: [epicId], references: [id])
+  epic      Epic?            @relation(fields: [epicId], references: [id])
   sprintId  String?
-  sprint    Sprint?   @relation(fields: [sprintId], references: [id])
+  sprint    Sprint?          @relation(fields: [sprintId], references: [id])
   assignee  String?
   createdBy String?
   tags      String[]
   estimate  Int?
   due       String?
-  body      String    @default("")
-  archived  Boolean   @default(false)
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
+  body      String           @default("")
+  archived  Boolean          @default(false)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
   comments  Comment[]
+  blockedBy TaskDependency[] @relation("blocked")
+  blocks    TaskDependency[] @relation("blocker")
 }
 
 model Comment {
@@ -120,4 +122,18 @@ model SprintReport {
   sprintId  String   @id
   data      Json
   createdAt DateTime @default(now())
+}
+
+/// "blocked by" link: `blocked` waits for `blocker` (see src/lib/dependencies.ts).
+/// Tasks are only archived, never deleted; the cascade is just for safety.
+model TaskDependency {
+  blockerId String
+  blocker   Task     @relation("blocker", fields: [blockerId], references: [id], onDelete: Cascade)
+  blockedId String
+  blocked   Task     @relation("blocked", fields: [blockedId], references: [id], onDelete: Cascade)
+  createdBy String?
+  createdAt DateTime @default(now())
+
+  @@id([blockerId, blockedId])
+  @@index([blockedId])
 }

@@ -191,6 +191,8 @@ export function describeEvent(ev: Pick<TaskEventView, "field" | "fromValue" | "t
     case "checklist.add":     return `added checklist item “${to ?? ""}”`;
     case "checklist.remove":  return `removed checklist item “${from ?? ""}”`;
     case "checklist.rename":  return `renamed checklist item “${from ?? ""}” to “${to ?? ""}”`;
+    case "dependency.add":    return `marked as blocked by “${to ?? ""}”`;
+    case "dependency.remove": return `removed blocker “${from ?? ""}”`;
     default:         return `changed ${ev.field}`;
   }
 }

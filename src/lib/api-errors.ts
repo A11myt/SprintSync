@@ -15,6 +15,7 @@ const PRISMA_CODES: Record<string, ApiError> = {
   P2025: { status: 404, error: "Not found" },                       // record to update/delete not found
   P2003: { status: 400, error: "Referenced record does not exist" },  // foreign key violation, e.g. unknown epic/sprint
   P2002: { status: 409, error: "Already exists" },                  // unique constraint
+  P2034: { status: 409, error: "Conflicting change – please try again" }, // serialization failure
 };
 
 export function toApiError(err: unknown): ApiError {

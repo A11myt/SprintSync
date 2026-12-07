@@ -23,6 +23,9 @@ const data = {
   archiveTasks:     vi.fn(),
   restoreTasks:     vi.fn(),
   editChecklist:    vi.fn(),
+  getDependencies:  vi.fn(),
+  addDependency:    vi.fn(),
+  removeDependency: vi.fn(),
   notifyAssignee:   vi.fn(),
   getSprint:        vi.fn(),
   getSprints:       vi.fn(),
@@ -49,6 +52,7 @@ const sprintRoute  = await import("../sprints/[id]/route");
 const commentsRoute      = await import("../tasks/[id]/comments/route");
 const notificationsRoute = await import("../notifications/route");
 const checklistRoute     = await import("../tasks/[id]/checklist/route");
+const dependenciesRoute  = await import("../tasks/[id]/dependencies/route");
 
 const admin  = { user: { name: "ada",  role: "admin",  permissions: [] } };
 const member = { user: { name: "bob",  role: "member", permissions: [] } };
@@ -86,6 +90,9 @@ describe("session check", () => {
     ["GET comments",              () => commentsRoute.GET(req("GET"), ctx("t1"))],
     ["POST comments",             () => commentsRoute.POST(req("POST", { body: "hi" }), ctx("t1"))],
     ["POST checklist",            () => checklistRoute.POST(req("POST", { op: "add", text: "x" }), ctx("t1"))],
+    ["GET dependencies",          () => dependenciesRoute.GET(req("GET"), ctx("t1"))],
+    ["POST dependencies",         () => dependenciesRoute.POST(req("POST", { blocker: "t2" }), ctx("t1"))],
+    ["DELETE dependencies",       () => dependenciesRoute.DELETE(req("DELETE", undefined, "http://test/api/x?blocker=t2"), ctx("t1"))],
     ["GET /api/notifications",    () => notificationsRoute.GET(req("GET"))],
     ["POST /api/notifications",   () => notificationsRoute.POST(req("POST"))],
   ])("%s → 401 without session, no data access", async (_name, call) => {
@@ -606,5 +613,57 @@ describe("notifications", () => {
     const res = await notificationsRoute.POST(req("POST", body));
     expect(res.status).toBe(400);
     expect(data.markNotificationsRead).not.toHaveBeenCalled();
+  });
+});
+
+describe("dependencies (/api/tasks/[id]/dependencies)", () => {
+  const view = { blockedBy: [{ id: "t2", title: "B", status: "todo", archived: false }], blocks: [], blocked: true };
+
+  it("GET returns the view, 404 for unknown tasks", async () => {
+    data.getDependencies.mockResolvedValueOnce(view);
+    const res = await dependenciesRoute.GET(req("GET"), ctx("t1"));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(view);
+    expect(data.getDependencies).toHaveBeenCalledWith("t1");
+    data.getDependencies.mockResolvedValueOnce(null);
+    expect((await dependenciesRoute.GET(req("GET"), ctx("t9"))).status).toBe(404);
+  });
+
+  it("POST passes task, trimmed blocker and actor, answers 201 with the view", async () => {
+    data.addDependency.mockResolvedValue({ ok: true, view });
+    const res = await dependenciesRoute.POST(req("POST", { blocker: " t2 " }), ctx("t1"));
+    expect(res.status).toBe(201);
+    expect(await res.json()).toEqual(view);
+    expect(data.addDependency).toHaveBeenCalledWith("t1", "t2", "bob");
+  });
+
+  it("POST validates the body before touching data", async () => {
+    expect((await dependenciesRoute.POST(req("POST", {}), ctx("t1"))).status).toBe(400);
+    expect((await dependenciesRoute.POST(req("POST", "not json"), ctx("t1"))).status).toBe(400);
+    expect(data.addDependency).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["not-found", 404], ["blocker-not-found", 400], ["self", 400], ["cycle", 400], ["too-many", 400], ["duplicate", 409],
+  ])("POST maps %s → %i", async (reason, status) => {
+    data.addDependency.mockResolvedValueOnce({ ok: false, reason });
+    const res = await dependenciesRoute.POST(req("POST", { blocker: "t2" }), ctx("t1"));
+    expect(res.status).toBe(status);
+    expect(typeof (await res.json()).error).toBe("string");
+  });
+
+  it("DELETE reads the blocker from the query and returns the view", async () => {
+    data.removeDependency.mockResolvedValue({ ok: true, view });
+    const res = await dependenciesRoute.DELETE(req("DELETE", undefined, "http://test/api/x?blocker=t2"), ctx("t1"));
+    expect(res.status).toBe(200);
+    expect(data.removeDependency).toHaveBeenCalledWith("t1", "t2", "bob");
+    expect((await dependenciesRoute.DELETE(req("DELETE"), ctx("t1"))).status).toBe(400);
+    data.removeDependency.mockResolvedValueOnce({ ok: false, reason: "not-found" });
+    expect((await dependenciesRoute.DELETE(req("DELETE", undefined, "http://test/api/x?blocker=t2"), ctx("t9"))).status).toBe(404);
+  });
+
+  it("maps unexpected errors (e.g. serialization failure) without leaking internals", async () => {
+    data.addDependency.mockRejectedValueOnce(Object.assign(new Error("boom"), { code: "P2034" }));
+    expect((await dependenciesRoute.POST(req("POST", { blocker: "t2" }), ctx("t1"))).status).toBe(409);
   });
 });

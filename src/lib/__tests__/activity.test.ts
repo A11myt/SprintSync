@@ -140,5 +140,7 @@ describe("describeEvent – checklist", () => {
     expect(describeEvent(ev("checklist.add", null, "a"))).toBe("added checklist item “a”");
     expect(describeEvent(ev("checklist.remove", "a", null))).toBe("removed checklist item “a”");
     expect(describeEvent(ev("checklist.rename", "a", "b"))).toBe("renamed checklist item “a” to “b”");
+    expect(describeEvent(ev("dependency.add", null, "Setup DB"))).toBe("marked as blocked by “Setup DB”");
+    expect(describeEvent(ev("dependency.remove", "Setup DB", null))).toBe("removed blocker “Setup DB”");
   });
 });

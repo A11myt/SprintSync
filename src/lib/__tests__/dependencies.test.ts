@@ -1,0 +1,87 @@
+import { describe, it, expect } from "vitest";
+import {
+  MAX_BLOCKERS, addDependencyProblem, blockedTaskIds, dependencyView, isBlocked, isOpenBlocker, parseBlockerId,
+  type DependencyEdge, type DependencyTask,
+} from "../dependencies";
+
+const e = (blockerId: string, blockedId: string): DependencyEdge => ({ blockerId, blockedId });
+const t = (id: string, status = "todo", archived = false): DependencyTask => ({ id, title: id.toUpperCase(), status, archived });
+
+describe("isOpenBlocker / isBlocked", () => {
+  it("counts only blockers that are neither done nor archived", () => {
+    expect(isOpenBlocker(t("a"))).toBe(true);
+    expect(isOpenBlocker(t("a", "review"))).toBe(true);
+    expect(isOpenBlocker(t("a", "done"))).toBe(false);
+    expect(isOpenBlocker(t("a", "todo", true))).toBe(false);
+    expect(isBlocked([])).toBe(false);
+    expect(isBlocked([t("a", "done"), t("b", "backlog", true)])).toBe(false);
+    expect(isBlocked([t("a", "done"), t("b")])).toBe(true);
+  });
+});
+
+describe("addDependencyProblem", () => {
+  const edges = [e("a", "b"), e("b", "c")]; // a blocks b blocks c
+
+  it("accepts a new, acyclic link", () => {
+    expect(addDependencyProblem("c", "a", edges)).toBeNull(); // a also blocks c directly
+    expect(addDependencyProblem("d", "c", edges)).toBeNull();
+  });
+
+  it("refuses self-links and duplicates", () => {
+    expect(addDependencyProblem("a", "a", edges)).toBe("self");
+    expect(addDependencyProblem("b", "a", edges)).toBe("duplicate");
+  });
+
+  it("refuses direct and transitive cycles", () => {
+    expect(addDependencyProblem("a", "b", edges)).toBe("cycle"); // b blocked by a → a blocked by b
+    expect(addDependencyProblem("a", "c", edges)).toBe("cycle"); // a → b → c → a
+  });
+
+  it("handles diamonds and existing cycles in the data without looping", () => {
+    const diamond = [e("a", "b"), e("a", "c"), e("b", "d"), e("c", "d")];
+    expect(addDependencyProblem("a", "d", diamond)).toBe("cycle");
+    expect(addDependencyProblem("d", "x", diamond)).toBeNull();
+    const looped = [e("x", "y"), e("y", "x")];
+    expect(addDependencyProblem("z", "x", looped)).toBeNull();
+  });
+
+  it("limits the number of blockers per task", () => {
+    const many = Array.from({ length: MAX_BLOCKERS }, (_, i) => e(`b${i}`, "t"));
+    expect(addDependencyProblem("t", "new", many)).toBe("too-many");
+    expect(addDependencyProblem("other", "new", many)).toBeNull();
+  });
+});
+
+describe("dependencyView", () => {
+  it("splits edges into blockedBy / blocks, open blockers first, and flags blocked", () => {
+    const tasks = new Map([t("a", "done"), t("b"), t("c"), t("x")].map(x => [x.id, x]));
+    const view = dependencyView("x", [e("a", "x"), e("b", "x"), e("x", "c"), e("y", "z")], tasks);
+    expect(view.blockedBy.map(x => x.id)).toEqual(["b", "a"]);
+    expect(view.blocks.map(x => x.id)).toEqual(["c"]);
+    expect(view.blocked).toBe(true);
+  });
+
+  it("is not blocked when all blockers are done or archived, and skips unknown tasks", () => {
+    const tasks = new Map([t("a", "done"), t("b", "todo", true)].map(x => [x.id, x]));
+    const view = dependencyView("x", [e("a", "x"), e("b", "x"), e("gone", "x")], tasks);
+    expect(view.blockedBy.map(x => x.id)).toEqual(["a", "b"]);
+    expect(view.blocked).toBe(false);
+  });
+});
+
+describe("blockedTaskIds", () => {
+  it("returns tasks with at least one open blocker", () => {
+    const blockers = new Map([["a", t("a")], ["d", t("d", "done")], ["r", t("r", "todo", true)]]);
+    const ids = blockedTaskIds([e("a", "x"), e("d", "y"), e("r", "z"), e("d", "x")], blockers);
+    expect([...ids]).toEqual(["x"]);
+  });
+});
+
+describe("parseBlockerId", () => {
+  it("accepts a trimmed id and rejects everything else", () => {
+    expect(parseBlockerId({ blocker: " t1 " })).toEqual({ ok: true, value: "t1" });
+    for (const bad of [null, [], "t1", {}, { blocker: "" }, { blocker: "  " }, { blocker: 3 }, { blocker: "x".repeat(101) }]) {
+      expect(parseBlockerId(bad).ok).toBe(false);
+    }
+  });
+});

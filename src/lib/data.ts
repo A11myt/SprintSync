@@ -19,6 +19,10 @@ import { bulkEditChanges, type BulkEditPatch } from "./bulk-edit";
 import { detachFromDeletedSprint, sprintDeleteBlocker } from "./sprint-delete";
 import { MAX_TAGS, storedBoardSettings } from "./validation";
 import { applyChecklistOp, type ChecklistOp } from "./checklist";
+import {
+  addDependencyProblem, blockedTaskIds, dependencyView,
+  type AddDependencyProblem, type DependencyTask, type DependencyView,
+} from "./dependencies";
 
 // ─── Types ────────────────────────────────────────────────────
 
@@ -246,6 +250,92 @@ export async function editChecklist(
     });
     return { ok: true, task: toTask({ ...before, body: res.body, updatedAt: new Date() }) } as const;
   });
+}
+
+// ─── Dependencies ─────────────────────────────────────────────
+
+const DEP_TASK_SELECT = { id: true, title: true, status: true, archived: true, assignee: true } as const;
+const EMPTY_VIEW: DependencyView = { blockedBy: [], blocks: [], blocked: false };
+
+/** Blockers and blocked tasks of one (non-archived) task; null if it does not exist. */
+export async function getDependencies(taskId: string): Promise<DependencyView | null> {
+  const task = await db.task.findUnique({ where: { id: taskId }, select: { archived: true } });
+  if (!task || task.archived) return null;
+  const rows = await db.taskDependency.findMany({
+    where:   { OR: [{ blockedId: taskId }, { blockerId: taskId }] },
+    include: { blocker: { select: DEP_TASK_SELECT }, blocked: { select: DEP_TASK_SELECT } },
+  });
+  const tasks = new Map<string, DependencyTask>();
+  for (const r of rows) {
+    tasks.set(r.blocker.id, r.blocker);
+    // Archived tasks that wait for this one are no longer relevant.
+    if (!r.blocked.archived) tasks.set(r.blocked.id, r.blocked);
+  }
+  return dependencyView(taskId, rows, tasks);
+}
+
+/** Ids of all non-archived tasks that currently wait for an open blocker. */
+export async function getBlockedTaskIds(): Promise<string[]> {
+  const rows = await db.taskDependency.findMany({
+    where:  { blocked: { archived: false } },
+    select: { blockerId: true, blockedId: true, blocker: { select: { status: true, archived: true } } },
+  });
+  return [...blockedTaskIds(rows, new Map(rows.map(r => [r.blockerId, r.blocker])))];
+}
+
+export type DependencyChangeResult =
+  | { ok: true; view: DependencyView }
+  | { ok: false; reason: "not-found" | "blocker-not-found" }
+  | { ok: false; reason: AddDependencyProblem };
+
+/**
+ * Adds "`taskId` is blocked by `blockerId`". Both tasks must exist and not be
+ * archived; self-links, duplicates and cycles are refused. Logged on the
+ * blocked task as `dependency.add` with the blocker's title.
+ */
+export async function addDependency(
+  taskId: string,
+  blockerId: string,
+  actor: string | null = null,
+): Promise<DependencyChangeResult> {
+  const res = await db.$transaction(async tx => {
+    const [task, blocker] = await Promise.all([
+      tx.task.findUnique({ where: { id: taskId },    select: { archived: true } }),
+      tx.task.findUnique({ where: { id: blockerId }, select: { archived: true, title: true } }),
+    ]);
+    if (!task || task.archived) return { ok: false, reason: "not-found" } as const;
+    if (!blocker || blocker.archived) return { ok: false, reason: "blocker-not-found" } as const;
+    // Small teams: the whole graph is a few hundred rows at most.
+    const edges   = await tx.taskDependency.findMany({ select: { blockerId: true, blockedId: true } });
+    const problem = addDependencyProblem(taskId, blockerId, edges);
+    if (problem) return { ok: false, reason: problem } as const;
+    await tx.taskDependency.create({ data: { blockerId, blockedId: taskId, createdBy: actor } });
+    await tx.taskEvent.create({
+      data: { taskId, actor, field: "dependency.add", fromValue: null, toValue: blocker.title },
+    });
+    return { ok: true } as const;
+  }, { isolationLevel: "Serializable" }); // two opposite links at once must not form a cycle (→ P2034, 409)
+  if (!res.ok) return res;
+  return { ok: true, view: (await getDependencies(taskId)) ?? EMPTY_VIEW };
+}
+
+/** Removes "`taskId` is blocked by `blockerId`" (no-op if it does not exist). */
+export async function removeDependency(
+  taskId: string,
+  blockerId: string,
+  actor: string | null = null,
+): Promise<DependencyChangeResult> {
+  const task = await db.task.findUnique({ where: { id: taskId }, select: { archived: true } });
+  if (!task || task.archived) return { ok: false, reason: "not-found" };
+  await db.$transaction(async tx => {
+    const { count } = await tx.taskDependency.deleteMany({ where: { blockerId, blockedId: taskId } });
+    if (count === 0) return;
+    const blocker = await tx.task.findUnique({ where: { id: blockerId }, select: { title: true } });
+    await tx.taskEvent.create({
+      data: { taskId, actor, field: "dependency.remove", fromValue: blocker?.title ?? blockerId, toValue: null },
+    });
+  });
+  return { ok: true, view: (await getDependencies(taskId)) ?? EMPTY_VIEW };
 }
 
 export type PlanTasksResult =
