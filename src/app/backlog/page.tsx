@@ -28,6 +28,7 @@ export default async function BacklogPage() {
         boardSettings={boardSettings}
         reports={reports}
         canArchive={canDelete(session.user)}
+        currentUser={session.user?.name ?? undefined}
       />
     </AppLayout>
   );
