@@ -16,10 +16,9 @@ Stand: 2026-12-06. Priorität: **P1** = bald, **P2** = mittelfristig, **P3** = I
 
 | Prio | Punkt |
 |------|-------|
-| P2 | Eigener Notification-Typ (`kind`: comment/assignment) statt Wiederverwendung der Kommentar-Felder – braucht Migration |
 | P3 | Archiv: Detailansicht/Verlauf archivierter Tasks, Paginierung (aktuell die neuesten 500), echtes `archivedAt` statt `updatedAt` |
 | P3 | Obsidian-Sync: Verhalten bei Upsert eines archivierten Tasks klären/dokumentieren |
-| P3 | Notifications: Paginierung/„ältere laden“ (aktuell die neuesten 30), Filter „nur ungelesen“; echte `kind`-Spalte (oben) statt Ableitung aus dem Text |
+| P3 | Notifications: alte Zeilen ohne `kind` einmalig per Skript nachtragen, dann die Text-Ableitung entfernen; Aufbewahrung (gelesene nach X Tagen löschen) |
 | P3 | Velocity nach Anzahl Tasks für Teams ohne Story Points |
 | P3 | Backlog: Drag & Drop in einen Sprint; Mehrfachauswahl auch auf dem Board |
 | P3 | Aufbewahrung des Aktivitätsprotokolls (aktuell unbegrenzt) |
@@ -28,6 +27,7 @@ Stand: 2026-12-06. Priorität: **P1** = bald, **P2** = mittelfristig, **P3** = I
 
 ## Erledigt
 
+- 2026-12-06: Notifications: eigene Spalte `kind` (assigned/mention/comment, alte Zeilen weiter per Text abgeleitet), „Load older“ (`GET /api/notifications?before=<id>`), Filter „Unread only“; die Glocke zählt jetzt *alle* ungelesenen (`?count=unread`) statt nur die unter den neuesten 30
 - 2026-12-06: Notifications-Seite: Klick öffnet den Task-Dialog direkt dort und markiert nur diesen Eintrag gelesen (`POST /api/notifications` mit `{ ids }`, ohne Body weiter „alle“), Art „mentioned you“/„assigned you“/„commented“ ohne Migration abgeleitet (`notificationKind`), @Mentions hervorgehoben, Glocke aktualisiert sofort; Mention-Farbe im Task-Dialog war unsichtbar (`text-accent` ist eine Hintergrundfarbe) → `text-primary`; Task-Dialog zeigt bei archiviertem/gelöschtem Task eine Meldung statt leer zu bleiben
 - 2026-12-06: Archiv-Mehrfachauswahl: mehrere archivierte Tasks auf einmal wiederherstellen (`POST /api/tasks/restore`, Admin/`canDelete`, alles oder nichts, gleiche Platzierungsregel wie einzeln)
 - 2026-12-06: Backlog-Mehrfachauswahl: Tags hinzufügen/entfernen (`addTags`/`removeTags` in `POST /api/tasks/bulk`, Regel `editTagList` in `src/lib/bulk-edit.ts`) und mehrere Tasks archivieren (`POST /api/tasks/archive`, Admin/`canDelete`, alles oder nichts)

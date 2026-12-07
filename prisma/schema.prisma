@@ -85,8 +85,13 @@ model Notification {
   taskTitle     String
   commentAuthor String
   commentBody   String
+  /// "assigned" | "mention" | "comment"; null for rows from before this
+  /// column existed – then it is derived from the text (src/lib/notifications.ts).
+  kind          String?
   read          Boolean  @default(false)
   createdAt     DateTime @default(now())
+
+  @@index([recipient, createdAt])
 }
 
 model Setting {

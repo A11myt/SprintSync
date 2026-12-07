@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
-import { getNotifications, getSprints, getEpics, getUsers, getBoardSettings } from "@/lib/data";
+import { countUnreadNotifications, getNotifications, getSprints, getEpics, getUsers, getBoardSettings } from "@/lib/data";
 import AppLayout from "@/components/AppLayout";
 import NotificationsClient from "@/components/NotificationsClient";
 
@@ -11,8 +11,9 @@ export default async function NotificationsPage() {
   if (!session) redirect("/login");
 
   // Sprints/epics/users/settings are needed to open the task dialog in place.
-  const [notifications, sprints, epics, users, boardSettings] = await Promise.all([
+  const [notifications, unread, sprints, epics, users, boardSettings] = await Promise.all([
     getNotifications(session.user.name!),
+    countUnreadNotifications(session.user.name!),
     getSprints(),
     getEpics(),
     getUsers(),
@@ -23,6 +24,7 @@ export default async function NotificationsPage() {
     <AppLayout>
       <NotificationsClient
         initialNotifications={notifications}
+        initialUnread={unread}
         me={session.user.name!}
         sprints={sprints}
         epics={epics}

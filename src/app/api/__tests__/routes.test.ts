@@ -32,6 +32,7 @@ const data = {
   createComment:    vi.fn(),
   notifyCommentRecipients: vi.fn(),
   getNotifications:        vi.fn(),
+  countUnreadNotifications: vi.fn(),
   markNotificationsRead:   vi.fn(),
 };
 vi.mock("@/lib/data", () => data);
@@ -82,7 +83,7 @@ describe("session check", () => {
     ["DELETE /api/sprints/[id]",  () => sprintRoute.DELETE(req("DELETE"), ctx("S1"))],
     ["GET comments",              () => commentsRoute.GET(req("GET"), ctx("t1"))],
     ["POST comments",             () => commentsRoute.POST(req("POST", { body: "hi" }), ctx("t1"))],
-    ["GET /api/notifications",    () => notificationsRoute.GET()],
+    ["GET /api/notifications",    () => notificationsRoute.GET(req("GET"))],
     ["POST /api/notifications",   () => notificationsRoute.POST(req("POST"))],
   ])("%s → 401 without session, no data access", async (_name, call) => {
     auth.mockResolvedValue(null);
@@ -520,12 +521,39 @@ describe("comments", () => {
 describe("notifications", () => {
   it("only reads and marks the session user's notifications", async () => {
     data.getNotifications.mockResolvedValue([]);
-    await notificationsRoute.GET();
+    await notificationsRoute.GET(req("GET"));
     expect(data.getNotifications).toHaveBeenCalledWith("bob");
 
     const res = await notificationsRoute.POST(req("POST"));
     expect(res.status).toBe(204);
     expect(data.markNotificationsRead).toHaveBeenCalledWith("bob");
+  });
+
+  it("GET ?before= pages older notifications of the session user", async () => {
+    data.getNotifications.mockResolvedValue([]);
+    const res = await notificationsRoute.GET(req("GET", undefined, "http://test/api/notifications?before=n9"));
+    expect(res.status).toBe(200);
+    expect(data.getNotifications).toHaveBeenCalledWith("bob", "n9");
+  });
+
+  it("GET ?count=unread returns the total unread count of the session user", async () => {
+    data.countUnreadNotifications.mockResolvedValue(42);
+    const res = await notificationsRoute.GET(req("GET", undefined, "http://test/api/notifications?count=unread"));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ unread: 42 });
+    expect(data.countUnreadNotifications).toHaveBeenCalledWith("bob");
+    expect(data.getNotifications).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["unknown count", "?count=all"],
+    ["empty before",  "?before="],
+    ["both",          "?count=unread&before=n1"],
+  ])("GET rejects %s with 400", async (_name, qs) => {
+    const res = await notificationsRoute.GET(req("GET", undefined, `http://test/api/notifications${qs}`));
+    expect(res.status).toBe(400);
+    expect(data.getNotifications).not.toHaveBeenCalled();
+    expect(data.countUnreadNotifications).not.toHaveBeenCalled();
   });
 
   it("POST with ids marks only those, for the session user", async () => {

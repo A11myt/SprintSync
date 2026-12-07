@@ -9,12 +9,20 @@ import type { Result } from "./validation";
 
 export const ASSIGNED_MESSAGE = "assigned this task to you";
 
+export type NotificationKind = "assigned" | "mention" | "comment";
+
+export const NOTIFICATION_KINDS: readonly NotificationKind[] = ["assigned", "mention", "comment"];
+
+/** Notifications per page on /notifications and GET /api/notifications. */
+export const NOTIFICATION_PAGE_SIZE = 30;
+
 export interface NotificationDraft {
   recipient:     string;
   taskId:        string;
   taskTitle:     string;
   commentAuthor: string;
   commentBody:   string;
+  kind:          NotificationKind;
 }
 
 /**
@@ -35,6 +43,7 @@ export function assignmentNotification(
     taskTitle:     task.title,
     commentAuthor: actor,
     commentBody:   ASSIGNED_MESSAGE,
+    kind:          "assigned",
   };
 }
 
@@ -52,7 +61,8 @@ export function commentNotifications(
   body: string,
   users: readonly string[],
 ): NotificationDraft[] {
-  const recipients = [task.assignee, task.createdBy, ...findMentions(body, users)]
+  const mentioned  = findMentions(body, users);
+  const recipients = [task.assignee, task.createdBy, ...mentioned]
     .filter((u): u is string => !!u && u !== author);
   return [...new Set(recipients)].map(recipient => ({
     recipient,
@@ -60,6 +70,8 @@ export function commentNotifications(
     taskTitle:     task.title,
     commentAuthor: author,
     commentBody:   body,
+    // A mention wins over "assignee/creator": it is the more direct reason.
+    kind:          mentioned.includes(recipient) ? "mention" : "comment",
   }));
 }
 
@@ -68,22 +80,27 @@ export function commentNotifications(
 /** Window event: tells the bell in AppLayout to reload its unread count right away. */
 export const NOTIFICATIONS_CHANGED_EVENT = "sprintsync:notifications-changed";
 
-export type NotificationKind = "assigned" | "mention" | "comment";
-
 /**
- * What a stored notification is about, derived without a schema change:
- * the assignment message marks an assignment; a comment that @mentions the
+ * What a stored notification is about. Since the `kind` column exists it is
+ * stored on creation and simply returned. Rows written before that have no
+ * (or an unknown) kind, so it is derived from the text as before: the
+ * assignment message marks an assignment; a comment that @mentions the
  * recipient (only known usernames count, see mentions.ts) is a mention;
  * everything else is a comment on a task the recipient assigned/created.
  */
 export function notificationKind(
-  n: { commentBody: string },
+  n: { commentBody: string; kind?: string | null },
   recipient: string | null | undefined,
   users: readonly string[],
 ): NotificationKind {
+  if (isNotificationKind(n.kind)) return n.kind;
   if (n.commentBody === ASSIGNED_MESSAGE) return "assigned";
   if (recipient && findMentions(n.commentBody, users).includes(recipient)) return "mention";
   return "comment";
+}
+
+export function isNotificationKind(v: unknown): v is NotificationKind {
+  return typeof v === "string" && (NOTIFICATION_KINDS as readonly string[]).includes(v);
 }
 
 /** Short label for the notification list, e.g. "mentioned you". */
@@ -108,4 +125,28 @@ export function parseMarkRead(body: unknown): Result<{ ids: string[] | null }> {
   const errors: string[] = [];
   const ids = parseTaskIds(raw, errors);
   return errors.length ? { ok: false, errors } : { ok: true, value: { ids } };
+}
+
+export type NotificationQuery =
+  | { mode: "count" }
+  | { mode: "list"; before: string | null };
+
+/**
+ * Query of GET /api/notifications:
+ * - none                → newest page (array, unchanged for existing clients)
+ * - `?before=<id>`      → the next older page after that notification
+ * - `?count=unread`     → `{ unread: number }` over *all* notifications (bell)
+ */
+export function parseNotificationQuery(params: URLSearchParams): Result<NotificationQuery> {
+  const count  = params.get("count");
+  const before = params.get("before");
+  if (count !== null) {
+    if (count !== "unread") return { ok: false, errors: ['count must be "unread"'] };
+    if (before !== null)    return { ok: false, errors: ["count and before cannot be combined"] };
+    return { ok: true, value: { mode: "count" } };
+  }
+  if (before === null) return { ok: true, value: { mode: "list", before: null } };
+  const id = before.trim();
+  if (!id || id.length > 100) return { ok: false, errors: ["before must be a notification id"] };
+  return { ok: true, value: { mode: "list", before: id } };
 }
