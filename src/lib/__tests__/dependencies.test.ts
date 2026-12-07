@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  MAX_BLOCKERS, addDependencyProblem, blockedTaskIds, dependencyView, isBlocked, isOpenBlocker, parseBlockerId,
+  MAX_BLOCKERS, addDependencyProblem, blockerCandidates, blockedTaskIds, dependencyView, isBlocked, isOpenBlocker, parseBlockerId,
   type DependencyEdge, type DependencyTask,
 } from "../dependencies";
 
@@ -83,5 +83,29 @@ describe("parseBlockerId", () => {
     for (const bad of [null, [], "t1", {}, { blocker: "" }, { blocker: "  " }, { blocker: 3 }, { blocker: "x".repeat(101) }]) {
       expect(parseBlockerId(bad).ok).toBe(false);
     }
+  });
+});
+
+describe("blockerCandidates", () => {
+  const tasks = [
+    { id: "t1", title: "Login page", status: "todo" },
+    { id: "t2", title: "Login API", status: "done" },
+    { id: "t3", title: "Logout", status: "todo" },
+    { id: "t4", title: "Login tests", status: "review" },
+    { id: "t5", title: "Login docs", status: "todo" },
+  ];
+  const view = { blockedBy: [t("t4")], blocks: [t("t5")] };
+
+  it("matches all words in title or id, skips self, blockers and blocked tasks, open first", () => {
+    expect(blockerCandidates("t1", "login", tasks, view).map(x => x.id)).toEqual(["t2"]);
+    expect(blockerCandidates("t3", "LOG", tasks, view).map(x => x.id)).toEqual(["t1", "t2"]);
+    expect(blockerCandidates("t9", "log", tasks, { blockedBy: [], blocks: [] }).map(x => x.id))
+      .toEqual(["t5", "t1", "t4", "t3", "t2"]);
+    expect(blockerCandidates("t9", "page t1", tasks, { blockedBy: [], blocks: [] }).map(x => x.id)).toEqual(["t1"]);
+  });
+
+  it("returns nothing for an empty query and respects the limit", () => {
+    expect(blockerCandidates("t1", "  ", tasks, view)).toEqual([]);
+    expect(blockerCandidates("t9", "o", tasks, { blockedBy: [], blocks: [] }, 2)).toHaveLength(2);
   });
 });

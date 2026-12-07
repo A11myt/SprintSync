@@ -138,3 +138,29 @@ export function parseBlockerId(input: unknown): { ok: true; value: string } | { 
   if (id.length > 100) return { ok: false, errors: ["blocker must be a task id"] };
   return { ok: true, value: id };
 }
+
+/**
+ * Tasks that may be added as blockers of `taskId`, matching `query` (title or
+ * id, case-insensitive; every word must match). Leaves out the task itself,
+ * existing blockers and tasks it directly blocks (those would form a cycle –
+ * deeper cycles are refused by the server). Open tasks first, at most `limit`.
+ */
+export function blockerCandidates<T extends { id: string; title: string; status: string }>(
+  taskId: string,
+  query: string,
+  tasks: readonly T[],
+  view: Pick<DependencyView, "blockedBy" | "blocks">,
+  limit = 8,
+): T[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const skip = new Set([taskId, ...view.blockedBy.map(t => t.id), ...view.blocks.map(t => t.id)]);
+  return tasks
+    .filter(t => !skip.has(t.id))
+    .filter(t => {
+      const hay = `${t.title} ${t.id}`.toLowerCase();
+      return words.every(w => hay.includes(w));
+    })
+    .sort((a, b) => Number(a.status === "done") - Number(b.status === "done") || a.title.localeCompare(b.title))
+    .slice(0, limit);
+}

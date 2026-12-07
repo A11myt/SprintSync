@@ -528,6 +528,7 @@ export default function BoardClient({ initialTasks, sprints, epics, users, initi
           epics={epics}
           users={users}
           onClose={() => setDetailId(null)}
+          onOpenTask={setDetailId}
           onSaved={handleTaskSaved}
           showComments={showComments}
           showStoryPoints={showStoryPoints}

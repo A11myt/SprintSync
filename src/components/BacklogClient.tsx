@@ -686,6 +686,7 @@ export default function BacklogClient({ initialTasks, sprints, epics, users, boa
           epics={epics}
           users={users}
           onClose={() => setDetailId(null)}
+          onOpenTask={setDetailId}
           onSaved={handleTaskSaved}
         />
       )}

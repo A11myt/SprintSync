@@ -6,6 +6,7 @@ import { groupActivity, type TaskEventView } from "@/lib/activity";
 import { applyMention, mentionQueryAt, splitMentions, suggestMentions, type MentionQuery } from "@/lib/mentions";
 import { useSession } from "next-auth/react";
 import TaskBodyView from "@/components/TaskBodyView";
+import TaskDependencies from "@/components/TaskDependencies";
 import type { ChecklistOp } from "@/lib/checklist";
 import type { Task, Sprint, Epic, Comment } from "@/lib/data";
 
@@ -18,6 +19,8 @@ interface Props {
   onSaved: (task: Task) => void;
   showComments?:    boolean;
   showStoryPoints?: boolean;
+  /** Opens another task (e.g. a blocker) in place of this one. */
+  onOpenTask?:      (id: string) => void;
 }
 
 export default function TaskDetailModal({
@@ -29,6 +32,7 @@ export default function TaskDetailModal({
   onSaved,
   showComments    = true,
   showStoryPoints = true,
+  onOpenTask,
 }: Props) {
   const { data: session } = useSession();
   const isAdmin     = session?.user?.role === "admin";
@@ -254,6 +258,12 @@ export default function TaskDetailModal({
             </div>
             <TaskBodyView body={task.body} onOp={handleChecklist} />
             {error && <div className="form-error">{error}</div>}
+
+            <TaskDependencies
+              taskId={taskId}
+              onOpenTask={onOpenTask}
+              onChanged={() => setEvents(null) /* history is stale now; reloaded when open */}
+            />
 
             {/* Comments */}
             {showComments && <div className="flex flex-col gap-2 pt-1 border-t border-secondary">
