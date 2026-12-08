@@ -27,8 +27,13 @@ Stand: 2026-12-07. Priorität: **P1** = bald, **P2** = mittelfristig, **P3** = I
 | P3 | Obsidian-Plugin im selben Repo/Monorepo dokumentieren und versionieren; `blockedBy` im Frontmatter lesen/schreiben (API steht) |
 | P3 | Abhängigkeiten: Filter „nur blockierte“ / „nur startbereite“ in Board und Backlog; Abhängigkeiten im Sprint-Bericht |
 | P3 | Checklisten: Punkte per Drag & Drop umsortieren; Fortschritt optional in die Burndown-Berechnung einbeziehen |
+| P3 | Kalender: Wochenansicht, Tasks mit Start- *und* Enddatum (Zeitraum statt Stichtag), Feiertage; Drag & Drop auch auf Touch-Geräten |
+| P3 | Erinnerungen: per User abschaltbar (aktuell nur global), Vorwarnung „due tomorrow“, Sammelmeldung statt je Task; Erinnerung auch bei Obsidian-Sync ohne Browser (Cron/Job) |
+| P3 | iCal-Feed: Token-Lookup in eigener Tabelle statt `Setting`; Feed pro Sprint/Epic; Feed-Zugriffe protokollieren |
 
 ## Erledigt
+
+- 2026-12-08: Fälligkeiten & Kalender: farbige Due-Badges und Due-Filter (Board/Backlog, Dashboard rechnet lokal statt UTC), Kalender `/calendar` mit Sprint-Bändern und Drag & Drop für Fälligkeiten, Erinnerungen „due today“/„overdue“ (Notification-Art `due`, ohne Cron, abschaltbar), persönlicher iCal-Feed mit Token
 
 - 2026-12-07: Task-Struktur: Checklisten im Beschreibungstext (abhaken/hinzufügen/umbenennen/entfernen, `☑ 2/5`), Abhängigkeiten „blocked by“ (Modell `TaskDependency`, keine Zyklen, `⛔ blocked`, Rückfrage beim Start, Benachrichtigung „unblocked“), `blockedBy` im Obsidian-Sync (beide Richtungen, fehlendes Feld = unverändert)
 - 2026-12-07: Assignee-Filter in Board und Backlog („Me“ = angemeldeter User, „Unassigned“, jede Person inkl. ehemaliger Assignees; Klick auf `@name` filtert/hebt auf; reine Logik in `src/lib/assignee-filter.ts`)
