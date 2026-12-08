@@ -16,6 +16,7 @@ type ResultItem = {
 const NAV_SHORTCUTS: ResultItem[] = [
   { type: "nav", id: "nav-board",   label: "Board",   sub: "page", url: "/board"   },
   { type: "nav", id: "nav-backlog", label: "Backlog", sub: "page", url: "/backlog" },
+  { type: "nav", id: "nav-calendar", label: "Calendar", sub: "page", url: "/calendar" },
   { type: "nav", id: "nav-sprints", label: "Sprints", sub: "page", url: "/sprints" },
   { type: "nav", id: "nav-epics",   label: "Epics",   sub: "page", url: "/epics"   },
   { type: "nav", id: "nav-archive", label: "Archive", sub: "page", url: "/archive" },

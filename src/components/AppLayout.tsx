@@ -13,6 +13,7 @@ const nav = [
   { href: "/sprints", label: "Sprints",   icon: "⟳" },
   { href: "/epics",   label: "Epics",     icon: "◎" },
   { href: "/backlog", label: "Backlog",   icon: "≡" },
+  { href: "/calendar", label: "Calendar", icon: "▦" },
   { href: "/archive", label: "Archive",   icon: "▤" },
 ];
 
@@ -36,6 +37,7 @@ const SHORTCUTS = [
   { key: "s",    label: "Sprints"     },
   { key: "e",    label: "Epics"       },
   { key: "l",    label: "Backlog"     },
+  { key: "c",    label: "Calendar"    },
   { key: "/",    label: "Search"      },
   { key: "⌘K",   label: "Search"      },
   { key: "n",    label: "New Task"    },
@@ -164,6 +166,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       case "s": router.push("/sprints"); break;
       case "e": router.push("/epics");   break;
       case "l": router.push("/backlog"); break;
+      case "c": router.push("/calendar"); break;
       case "/":
         e.preventDefault();
         window.dispatchEvent(
