@@ -5,6 +5,9 @@ import Link from "next/link";
 import type { Task, Epic, Sprint } from "@/lib/data";
 import type { Burndown } from "@/lib/burndown";
 import BurndownChart from "./BurndownChart";
+import DueBadge from "./DueBadge";
+import { compareDue, matchesDue } from "@/lib/due";
+import { useToday } from "@/hooks/useToday";
 
 interface Props {
   initialTasks: Task[];
@@ -182,13 +185,14 @@ export default function DashboardClient({
   const epicMap = Object.fromEntries(epics.map(e => [e.id, e]));
 
   // ── Stats ──────────────────────────────────────────────────
-  const today             = new Date().toISOString().slice(0, 10);
+  // Viewer's local day (was UTC before, which was off around midnight).
+  const today             = useToday();
   const sprintTasks       = activeSprint ? tasks.filter(t => t.sprint === activeSprint.id) : [];
   const doneTasks         = sprintTasks.filter(t => t.status === "done");
   const pct               = sprintTasks.length > 0
     ? Math.round((doneTasks.length / sprintTasks.length) * 100)
     : 0;
-  const dueTodayOrOverdue = tasks.filter(t => t.due && t.due <= today && t.status !== "done");
+  const dueTodayOrOverdue = today ? tasks.filter(t => matchesDue(t, "today", today)).sort(compareDue) : [];
   const inProgress        = tasks.filter(t => t.status === "in-progress");
   const backlogCount      = tasks.filter(t => t.status === "backlog").length;
   const days              = activeSprint?.endDate ? daysLeft(activeSprint.endDate) : null;
@@ -308,7 +312,7 @@ export default function DashboardClient({
             <div className="flex flex-col gap-1">
               {dueTodayOrOverdue.slice(0, 3).map(t => (
                 <div key={t.id} className="flex items-center gap-1.5">
-                  <span className="text-2xs text-orange shrink-0">{t.due?.slice(5)}</span>
+                  <DueBadge task={t} today={today} size="sm" />
                   <span className="text-2xs text-muted truncate">{t.title}</span>
                 </div>
               ))}

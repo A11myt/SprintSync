@@ -168,9 +168,9 @@ export default function NotificationsClient({
                     </button>
                     <span className={[
                       "text-2xs shrink-0",
-                      kind === "mention" ? "text-primary font-medium" : "text-muted",
+                      kind === "mention" ? "text-primary font-medium" : kind === "due" ? "text-orange" : "text-muted",
                     ].join(" ")}>
-                      · {kind === "comment" ? "" : `@${n.commentAuthor} `}{NOTIFICATION_KIND_LABEL[kind]}
+                      · {kind === "comment" || kind === "due" ? "" : `@${n.commentAuthor} `}{NOTIFICATION_KIND_LABEL[kind]}
                     </span>
                     <span className="text-2xs text-dim ml-auto shrink-0">
                       {new Date(n.created).toLocaleDateString("de-DE", {
@@ -194,7 +194,10 @@ export default function NotificationsClient({
                       </button>
                     )}
                   </div>
-                  {kind !== "assigned" && (
+                  {kind === "due" && (
+                    <p className="text-2xs text-muted leading-relaxed pl-3.5">⏰ This task {n.commentBody}.</p>
+                  )}
+                  {kind !== "assigned" && kind !== "due" && (
                     <p className="text-2xs text-muted leading-relaxed pl-3.5 whitespace-pre-wrap break-words">
                       <span className="font-medium text-ink">@{n.commentAuthor}</span>{" "}
                       {splitMentions(n.commentBody, users).map((seg, i) => seg.mention ? (

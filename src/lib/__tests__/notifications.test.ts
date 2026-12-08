@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   ASSIGNED_MESSAGE, assignmentNotification, commentNotifications, notificationKind, parseMarkRead,
   parseNotificationQuery, unblockedNotifications,
+  dueReminderDrafts, dueReminderMessage, reminderDay, REMINDER_AUTHOR,
 } from "../notifications";
 
 const task = { id: "t1", title: "Fix login", assignee: "anna" };
@@ -108,15 +109,15 @@ describe("parseNotificationQuery", () => {
   const q = (s: string) => parseNotificationQuery(new URLSearchParams(s));
 
   it("lists the newest page without parameters", () => {
-    expect(q("")).toEqual({ ok: true, value: { mode: "list", before: null } });
+    expect(q("")).toEqual({ ok: true, value: { mode: "list", before: null, today: null } });
   });
 
   it("pages after a trimmed id", () => {
-    expect(q("before=%20n1%20")).toEqual({ ok: true, value: { mode: "list", before: "n1" } });
+    expect(q("before=%20n1%20")).toEqual({ ok: true, value: { mode: "list", before: "n1", today: null } });
   });
 
   it("returns the unread count", () => {
-    expect(q("count=unread")).toEqual({ ok: true, value: { mode: "count" } });
+    expect(q("count=unread")).toEqual({ ok: true, value: { mode: "count", today: null } });
   });
 
   it("rejects unknown counts, empty or overlong ids and mixed modes", () => {
@@ -148,5 +149,61 @@ describe("unblockedNotifications", () => {
       dep("t3", "jason", [{ id: "b1", status: "done" }]),
       dep("t4", "anna", [{ id: "b1", status: "done" }], "done"),
     ], "jason")).toEqual([]);
+  });
+});
+
+describe("due reminders", () => {
+  const now = new Date("2026-12-08T10:00:00Z");
+
+  it("accepts the client's day only within one day of the server's UTC date", () => {
+    expect(reminderDay("2026-12-08", now)).toBe("2026-12-08");
+    expect(reminderDay("2026-12-09", now)).toBe("2026-12-09");
+    expect(reminderDay("2026-12-07", now)).toBe("2026-12-07");
+    expect(reminderDay("2026-12-10", now)).toBeNull();
+    expect(reminderDay("tomorrow", now)).toBeNull();
+  });
+
+  it("passes today to both query modes and rejects bad days", () => {
+    const q = (s: string) => parseNotificationQuery(new URLSearchParams(s), now);
+    expect(q("count=unread&today=2026-12-08")).toEqual({ ok: true, value: { mode: "count", today: "2026-12-08" } });
+    expect(q("today=2026-12-09")).toEqual({ ok: true, value: { mode: "list", before: null, today: "2026-12-09" } });
+    expect(q("count=unread&today=2027-01-01").ok).toBe(false);
+    expect(q("today=").ok).toBe(false);
+  });
+
+  it("words the message by due state", () => {
+    expect(dueReminderMessage("2026-12-08", "2026-12-08")).toBe("is due today (2026-12-08)");
+    expect(dueReminderMessage("2026-12-05", "2026-12-08")).toBe("is overdue – it was due on 2026-12-05");
+    expect(dueReminderMessage("2026-12-09", "2026-12-08")).toBeNull();
+    expect(dueReminderMessage("bad", "2026-12-08")).toBeNull();
+  });
+
+  const tasks = [
+    { id: "a", title: "A", status: "todo",   due: "2026-12-08", assignee: "anna" },
+    { id: "b", title: "B", status: "review", due: "2026-12-01", assignee: "anna" },
+    { id: "c", title: "C", status: "done",   due: "2026-12-01", assignee: "anna" },
+    { id: "d", title: "D", status: "todo",   due: "2026-12-20", assignee: "anna" },
+    { id: "e", title: "E", status: "todo",   due: "2026-12-08", assignee: "ben" },
+    { id: "f", title: "F", status: "todo",   due: null,         assignee: "anna" },
+  ];
+
+  it("reminds the assignee of open tasks due today or overdue", () => {
+    const drafts = dueReminderDrafts("anna", tasks, new Map(), "2026-12-08");
+    expect(drafts.map(d => d.taskId)).toEqual(["a", "b"]);
+    expect(drafts[0]).toEqual({
+      recipient: "anna", taskId: "a", taskTitle: "A", commentAuthor: REMINDER_AUTHOR,
+      commentBody: "is due today (2026-12-08)", kind: "due",
+    });
+  });
+
+  it("sends each reminder only once, but again for a new state or a moved date", () => {
+    const sent = new Map([
+      ["a", new Set(["is due today (2026-12-08)"])],
+      ["b", new Set(["is overdue – it was due on 2026-11-30"])],
+    ]);
+    expect(dueReminderDrafts("anna", tasks, sent, "2026-12-08").map(d => d.taskId)).toEqual(["b"]);
+    // Next day: "a" is now overdue → one more reminder.
+    expect(dueReminderDrafts("anna", tasks, sent, "2026-12-09").map(d => d.commentBody))
+      .toEqual(["is overdue – it was due on 2026-12-08", "is overdue – it was due on 2026-12-01"]);
   });
 });

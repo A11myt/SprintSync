@@ -15,6 +15,9 @@ import {
   type DependencyEdge, type DependencyView,
 } from "@/lib/dependencies";
 import { bodyWithoutChecklist, checklistProgress } from "@/lib/checklist";
+import { matchesDue } from "@/lib/due";
+import { useToday } from "@/hooks/useToday";
+import DueBadge, { DueFilterSelect } from "@/components/DueBadge";
 
 interface Props {
   initialTasks: Task[];
@@ -49,6 +52,7 @@ function TaskCard({
   activeAssignee,
   onAssigneeSelect,
   blockers,
+  today,
 }: {
   task: Task;
   epicMap: Record<string, Epic>;
@@ -61,6 +65,8 @@ function TaskCard({
   onAssigneeSelect: (assignee: string) => void;
   /** Open blockers of this task (empty = not blocked). */
   blockers: readonly Task[];
+  /** Viewer's local day ("" until mounted). */
+  today: string;
 }) {
   const epic     = task.epic ? epicMap[task.epic] : null;
   const progress = checklistProgress(task.body);
@@ -114,16 +120,15 @@ function TaskCard({
             {epic.title}
           </span>
         )}
-        {task.due && (
-          <span className="text-[9px] text-orange ml-auto">{task.due.slice(5)}</span>
-        )}
+        <span className="ml-auto" />
+        <DueBadge task={task} today={today} />
         {task.assignee && (
           <button
             type="button"
             onClick={e => { e.stopPropagation(); onAssigneeSelect(task.assignee!); }}
             title={activeAssignee ? "Show everyone" : `Only tasks of @${task.assignee}`}
             aria-pressed={activeAssignee}
-            className={`text-[9px] ml-auto font-mono bg-transparent border-0 p-0 cursor-pointer
+            className={`text-[9px] font-mono bg-transparent border-0 p-0 cursor-pointer
                         transition-colors hover:text-primary
                         ${activeAssignee ? "text-primary" : "text-dim"}`}
           >
@@ -308,7 +313,9 @@ export default function BoardClient({
   const [filterPriority, setFilterPriority] = usePersistentFilter("board_filterPriority");
   const [filterTag,      setFilterTag]      = usePersistentFilter("board_filterTag");
   const [filterAssignee, setFilterAssignee] = usePersistentFilter("board_filterAssignee");
+  const [filterDue,      setFilterDue]      = usePersistentFilter("board_filterDue");
   const [filterSearch,   setFilterSearch]   = useState("");
+  const today = useToday();
 
   // Stores the dragged task's id and previous status so a failed PATCH can be rolled back
   const dragState = useRef<{ id: string; status: Task["status"] } | null>(null);
@@ -334,6 +341,8 @@ export default function BoardClient({
     if (filterPriority && t.priority !== filterPriority) return false;
     if (!matchesTag(t, filterTag))                     return false;
     if (!matchesAssignee(t, filterAssignee, currentUser)) return false;
+    // Until the local day is known (first render) the due filter waits.
+    if (today && !matchesDue(t, filterDue, today))      return false;
     if (filterSearch   && !t.title.toLowerCase().includes(filterSearch.toLowerCase())) return false;
     return true;
   });
@@ -394,7 +403,7 @@ export default function BoardClient({
     setTasks(prev => [task, ...prev]);
   }, []);
 
-  const hasFilter = filterEpic || filterPriority || filterTag || filterAssignee || filterSearch;
+  const hasFilter = filterEpic || filterPriority || filterTag || filterAssignee || filterDue || filterSearch;
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
@@ -476,6 +485,7 @@ export default function BoardClient({
           <option value={ASSIGNEE_NONE}>Unassigned</option>
           {assigneeNames.map(u => <option key={u} value={u}>@{u}</option>)}
         </select>
+        <DueFilterSelect value={filterDue} onChange={setFilterDue} />
         <input
           type="text"
           value={filterSearch}
@@ -486,7 +496,7 @@ export default function BoardClient({
         {hasFilter && (
           <button
             className="btn-ghost py-1 text-2xs"
-            onClick={() => { setFilterEpic(""); setFilterPriority(""); setFilterTag(""); setFilterAssignee(""); setFilterSearch(""); }}
+            onClick={() => { setFilterEpic(""); setFilterPriority(""); setFilterTag(""); setFilterAssignee(""); setFilterDue(""); setFilterSearch(""); }}
           >
             ✕ Reset
           </button>
@@ -540,6 +550,7 @@ export default function BoardClient({
                     activeAssignee={!!filterAssignee && matchesAssignee(task, filterAssignee, currentUser)}
                     onAssigneeSelect={a => setFilterAssignee(toggleAssigneeFilter(filterAssignee, a, currentUser))}
                     blockers={blockersFor(task.id)}
+                    today={today}
                   />
                 ))}
                 {isOver && (

@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
 import CommandPalette from "@/components/CommandPalette";
 import { NOTIFICATIONS_CHANGED_EVENT } from "@/lib/notifications";
+import { localDay } from "@/lib/due";
 
 const nav = [
   { href: "/",        label: "Dashboard", icon: "◈" },
@@ -13,6 +14,7 @@ const nav = [
   { href: "/sprints", label: "Sprints",   icon: "⟳" },
   { href: "/epics",   label: "Epics",     icon: "◎" },
   { href: "/backlog", label: "Backlog",   icon: "≡" },
+  { href: "/calendar", label: "Calendar", icon: "▦" },
   { href: "/archive", label: "Archive",   icon: "▤" },
 ];
 
@@ -36,6 +38,7 @@ const SHORTCUTS = [
   { key: "s",    label: "Sprints"     },
   { key: "e",    label: "Epics"       },
   { key: "l",    label: "Backlog"     },
+  { key: "c",    label: "Calendar"    },
   { key: "/",    label: "Search"      },
   { key: "⌘K",   label: "Search"      },
   { key: "n",    label: "New Task"    },
@@ -49,7 +52,8 @@ function NotificationBadge() {
   useEffect(() => {
     const load = () => {
       // Counts all unread notifications, not only the newest page.
-      fetch("/api/notifications?count=unread")
+      // Sending the local day also lets the server create due-date reminders.
+      fetch(`/api/notifications?count=unread&today=${localDay()}`)
         .then(r => r.json())
         .then(data => typeof data?.unread === "number" && setUnread(data.unread))
         .catch(() => {});
@@ -164,6 +168,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       case "s": router.push("/sprints"); break;
       case "e": router.push("/epics");   break;
       case "l": router.push("/backlog"); break;
+      case "c": router.push("/calendar"); break;
       case "/":
         e.preventDefault();
         window.dispatchEvent(

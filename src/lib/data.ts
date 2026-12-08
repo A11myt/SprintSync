@@ -8,7 +8,7 @@ import { db } from "./db";
 import { epicIdBase, nextSprintId, uniqueEpicId } from "./ids";
 import {
   NOTIFICATION_PAGE_SIZE, assignmentNotification, commentNotifications, isNotificationKind, unblockedNotifications,
-  type NotificationKind,
+  type NotificationKind, dueReminderDrafts,
 } from "./notifications";
 import { creationEvent, diffTask, snapshotFromRow, type TaskEventView } from "./activity";
 import { computeBurndown, sprintDays, type Burndown } from "./burndown";
@@ -19,6 +19,7 @@ import { bulkEditChanges, type BulkEditPatch } from "./bulk-edit";
 import { detachFromDeletedSprint, sprintDeleteBlocker } from "./sprint-delete";
 import { MAX_TAGS, storedBoardSettings } from "./validation";
 import { applyChecklistOp, type ChecklistOp } from "./checklist";
+import { newCalendarToken } from "./ical";
 import {
   addDependencyProblem, dependencyView, planSyncDependencies,
   type AddDependencyProblem, type SyncBlockers, type DependencyEdge, type DependencyTask, type DependencyView,
@@ -771,6 +772,50 @@ export async function getNotifications(recipient: string, before?: string | null
   return rows.map(toNotification);
 }
 
+/** Last reminder check per user: day + time, so the 30 s bell poll stays cheap. */
+const reminderChecks = new Map<string, { day: string; at: number }>();
+const REMINDER_CHECK_INTERVAL_MS = 5 * 60_000;
+
+/**
+ * Creates due-date reminders ("due today" / "overdue") for the user's open
+ * tasks – lazily on notification reads, so no cron job is needed. Each
+ * reminder is sent once per task, state and due date (see dueReminderDrafts).
+ * Checks at most every 5 minutes per user and day (in-memory, per process);
+ * errors are logged, never thrown, so the bell keeps working.
+ * Returns the number of new reminders.
+ */
+export async function ensureDueReminders(recipient: string, today: string): Promise<number> {
+  const last = reminderChecks.get(recipient);
+  const now  = Date.now();
+  if (last && last.day === today && now - last.at < REMINDER_CHECK_INTERVAL_MS) return 0;
+  reminderChecks.set(recipient, { day: today, at: now });
+  try {
+    if (!(await getBoardSettings()).dueReminders) return 0;
+    // "YYYY-MM-DD" strings compare like dates; odd old values are filtered by the pure helper.
+    const tasks = await db.task.findMany({
+      where:  { assignee: recipient, archived: false, status: { not: "done" }, due: { not: null, lte: today } },
+      select: { id: true, title: true, status: true, due: true, assignee: true },
+    });
+    if (tasks.length === 0) return 0;
+    const sent = await db.notification.findMany({
+      where:  { recipient, kind: "due", taskId: { in: tasks.map(t => t.id) } },
+      select: { taskId: true, commentBody: true },
+    });
+    const existing = new Map<string, Set<string>>();
+    for (const n of sent) {
+      const set = existing.get(n.taskId) ?? new Set<string>();
+      set.add(n.commentBody);
+      existing.set(n.taskId, set);
+    }
+    const drafts = dueReminderDrafts(recipient, tasks, existing, today);
+    if (drafts.length > 0) await db.notification.createMany({ data: drafts });
+    return drafts.length;
+  } catch (err) {
+    console.error("ensureDueReminders failed", err);
+    return 0;
+  }
+}
+
 /** Unread notifications of the recipient – all of them, not just the newest page. */
 export async function countUnreadNotifications(recipient: string): Promise<number> {
   return db.notification.count({ where: { recipient, read: false } });
@@ -1028,12 +1073,15 @@ export async function deleteEpic(id: string): Promise<DeleteEpicResult> {
 export interface BoardSettings {
   showStoryPoints: boolean;
   showComments:    boolean;
+  /** Assignees get "due today" / "overdue" notifications. */
+  dueReminders:    boolean;
 }
 
 const BOARD_SETTINGS_KEY = "board";
 const BOARD_SETTINGS_DEFAULT: BoardSettings = {
   showStoryPoints: true,
   showComments:    true,
+  dueReminders:    true,
 };
 
 export async function getBoardSettings(): Promise<BoardSettings> {
@@ -1057,4 +1105,57 @@ export async function updateBoardSettings(
     update: { value: JSON.stringify(next) },
   });
   return next;
+}
+
+// ─── Calendar feed tokens ─────────────────────────────────────
+// Stored in the Setting table (no migration): one row token → user id for the
+// public feed lookup, one row user id → token for the owner's settings.
+
+const calTokenKey = (token: string)  => `calendar-token:${token}`;
+const calUserKey  = (userId: string) => `calendar-user:${userId}`;
+
+/** The user's current feed token, or null if none was created (or it was revoked). */
+export async function getCalendarToken(userId: string): Promise<string | null> {
+  const row = await db.setting.findUnique({ where: { key: calUserKey(userId) } });
+  return row?.value || null;
+}
+
+/** Creates a new feed token for the user; an older one stops working at once. */
+export async function rotateCalendarToken(userId: string): Promise<string> {
+  const token = newCalendarToken();
+  await db.$transaction(async tx => {
+    const old = await tx.setting.findUnique({ where: { key: calUserKey(userId) } });
+    if (old?.value) await tx.setting.deleteMany({ where: { key: calTokenKey(old.value) } });
+    await tx.setting.upsert({
+      where:  { key: calUserKey(userId) },
+      create: { key: calUserKey(userId), value: token },
+      update: { value: token },
+    });
+    await tx.setting.create({ data: { key: calTokenKey(token), value: userId } });
+  });
+  return token;
+}
+
+/** Deletes the user's feed token; subscribed calendars get 404 from then on. */
+export async function revokeCalendarToken(userId: string): Promise<void> {
+  await db.$transaction(async tx => {
+    const old = await tx.setting.findUnique({ where: { key: calUserKey(userId) } });
+    if (old?.value) await tx.setting.deleteMany({ where: { key: calTokenKey(old.value) } });
+    await tx.setting.deleteMany({ where: { key: calUserKey(userId) } });
+  });
+}
+
+/**
+ * Data for the public feed of a token: null if the token is unknown or its
+ * user was deleted meanwhile. Archived tasks are left out.
+ */
+export async function getCalendarFeed(token: string): Promise<{
+  username: string; tasks: Task[]; sprints: Sprint[]; epics: Epic[];
+} | null> {
+  const row = await db.setting.findUnique({ where: { key: calTokenKey(token) } });
+  if (!row) return null;
+  const user = await db.user.findUnique({ where: { id: row.value }, select: { username: true } });
+  if (!user) return null;
+  const [tasks, sprints, epics] = await Promise.all([getTasks(), getSprints(), getEpics()]);
+  return { username: user.username, tasks, sprints, epics };
 }
