@@ -10,6 +10,9 @@ import { applyBulkEdit, type BulkEditPatch } from "@/lib/bulk-edit";
 import { PRIORITIES } from "@/lib/validation";
 import { usePersistentFilter } from "@/hooks/usePersistentFilter";
 import { ASSIGNEE_ME, ASSIGNEE_NONE, assigneeOptions, matchesAssignee, toggleAssigneeFilter } from "@/lib/assignee-filter";
+import { matchesDue } from "@/lib/due";
+import { useToday } from "@/hooks/useToday";
+import DueBadge, { DueFilterSelect } from "@/components/DueBadge";
 import { collectTags, matchesTag, normalizeTag, parseTagInput } from "@/lib/tags";
 import TaskDetailModal from "@/components/TaskDetailModal";
 import TagChips from "@/components/TagChips";
@@ -187,6 +190,8 @@ export default function BacklogClient({
   const [filterTag,      setFilterTag]      = usePersistentFilter("backlog_filterTag");
   const [filterSprint,   setFilterSprint]   = usePersistentFilter("backlog_filterSprint");
   const [filterAssignee, setFilterAssignee] = usePersistentFilter("backlog_filterAssignee");
+  const [filterDue,      setFilterDue]      = usePersistentFilter("backlog_filterDue");
+  const today = useToday();
 
   const epicMap   = Object.fromEntries(epics.map(e => [e.id, e]));
   const sprintMap = Object.fromEntries(sprints.map(s => [s.id, s]));
@@ -207,6 +212,7 @@ export default function BacklogClient({
     if (!matchesTag(t, filterTag))                     return false;
     if (!matchesSprintFilter(t, filterSprint))         return false;
     if (!matchesAssignee(t, filterAssignee, currentUser)) return false;
+    if (today && !matchesDue(t, filterDue, today))      return false;
     return true;
   });
 
@@ -360,7 +366,7 @@ export default function BacklogClient({
     return () => window.removeEventListener("vaultboard:new-task", h);
   }, []);
 
-  const hasFilter = filterEpic || filterPriority || filterTag || filterSprint || filterAssignee;
+  const hasFilter = filterEpic || filterPriority || filterTag || filterSprint || filterAssignee || filterDue;
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
@@ -440,10 +446,11 @@ export default function BacklogClient({
           <option value={ASSIGNEE_NONE}>Unassigned</option>
           {assigneeNames.map(u => <option key={u} value={u}>@{u}</option>)}
         </select>
+        <DueFilterSelect value={filterDue} onChange={setFilterDue} />
         {hasFilter && (
           <button
             className="btn-ghost py-1 text-2xs"
-            onClick={() => { setFilterEpic(""); setFilterPriority(""); setFilterTag(""); setFilterSprint(""); setFilterAssignee(""); }}
+            onClick={() => { setFilterEpic(""); setFilterPriority(""); setFilterTag(""); setFilterSprint(""); setFilterAssignee(""); setFilterDue(""); }}
           >
             ✕ Reset
           </button>
@@ -668,7 +675,7 @@ export default function BacklogClient({
                     </td>
                     <td className="px-3 py-2.5 hidden md:table-cell">
                       {task.due ? (
-                        <span className="text-2xs text-orange">{task.due.slice(5)}</span>
+                        <DueBadge task={task} today={today} size="sm" />
                       ) : (
                         <span className="text-dim text-2xs">—</span>
                       )}
