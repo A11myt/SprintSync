@@ -1,11 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Task, Sprint, Epic, BoardSettings } from "@/lib/data";
 import { usePersistentFilter } from "@/hooks/usePersistentFilter";
 import { useToday } from "@/hooks/useToday";
 import { ASSIGNEE_ME, ASSIGNEE_NONE, assigneeOptions, matchesAssignee } from "@/lib/assignee-filter";
-import { addMonths, monthGrid, monthOf, overdueTasks, sprintSpans, tasksByDay } from "@/lib/calendar";
+import { addMonths, monthGrid, monthOf, overdueTasks, sprintSpans, tasksByDay, undatedTasks } from "@/lib/calendar";
 import { dueState } from "@/lib/due";
 import TaskDetailModal from "@/components/TaskDetailModal";
 
@@ -23,6 +23,8 @@ interface Props {
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 /** Task chips per day before "+N more". */
 const MAX_PER_DAY = 4;
+/** Scope value for the "no due date" list: all open tasks instead of one sprint. */
+const UNDATED_ALL = "__all__";
 
 const SPRINT_CLASS: Record<string, string> = {
   active:  "bg-primary/25 text-ink border-primary/60",
@@ -37,19 +39,24 @@ function monthTitle(month: string): string {
 
 // ─── Task chip ─────────────────────────────────────────────────
 
-function TaskChip({ task, today, epic, onOpen }: {
+function TaskChip({ task, today, epic, onOpen, onDragStart }: {
   task: Task; today: string; epic?: Epic; onOpen: (id: string) => void;
+  /** Called with the task id on drag start and with null when the drag ends. */
+  onDragStart: (id: string | null) => void;
 }) {
   const state = today ? dueState(task, today) : "later";
   return (
     <button
       type="button"
+      draggable
+      onDragStart={e => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", task.id); onDragStart(task.id); }}
+      onDragEnd={() => onDragStart(null)}
       onClick={() => onOpen(task.id)}
       title={`${task.title}${task.assignee ? ` · @${task.assignee}` : ""}${epic ? ` · ${epic.title}` : ""}`}
       data-testid="calendar-task"
       className={[
         "w-full flex items-center gap-1 text-left text-[10px] leading-tight px-1 py-[3px] rounded-[2px]",
-        "bg-surface border border-secondary border-l-2 cursor-pointer hover:border-primary transition-colors",
+        "bg-surface border border-secondary border-l-2 cursor-grab hover:border-primary transition-colors",
         state === "overdue" ? "border-l-error" : state === "done" ? "border-l-success opacity-60" : "border-l-outline",
       ].join(" ")}
       style={epic && state !== "overdue" && state !== "done" ? { borderLeftColor: epic.color } : undefined}
@@ -73,6 +80,11 @@ export default function CalendarClient({
 
   const [filterAssignee, setFilterAssignee] = usePersistentFilter("calendar_filterAssignee");
   const [hideDone,       setHideDone]       = usePersistentFilter("calendar_hideDone");
+  const [undatedScope,   setUndatedScope]   = usePersistentFilter("calendar_undatedScope");
+  const [showUndated,    setShowUndated]    = usePersistentFilter("calendar_showUndated");
+  const [dragOver, setDragOver] = useState<string | null>(null);
+  const [error, setError]       = useState("");
+  const dragId = useRef<string | null>(null);
 
   // Without ?month= the grid starts at the viewer's month once it is known.
   useEffect(() => {
@@ -115,6 +127,57 @@ export default function CalendarClient({
   const overdue = useMemo(() => (today ? overdueTasks(visible, today) : []), [visible, today]);
   const datedInMonth = month ? visible.filter(t => t.due?.startsWith(month)).length : 0;
 
+  // "No due date" list: tasks of the chosen sprint (default: the active one).
+  const activeSprint = sprints.find(s => s.status === "active");
+  const scopeSprint  = undatedScope === UNDATED_ALL ? undefined
+    : sprints.find(s => s.id === undatedScope && s.status !== "closed") ?? activeSprint;
+  const undated = useMemo(() => undatedTasks(visible, scopeSprint?.id), [visible, scopeSprint?.id]);
+
+  /** Sets (or clears) a task's due date; optimistic with rollback. */
+  const moveDue = useCallback(async (id: string, due: string | null) => {
+    const prev = tasks.find(t => t.id === id);
+    if (!prev || (prev.due ?? null) === due) return;
+    setError("");
+    setTasks(list => list.map(t => t.id === id ? { ...t, due: due ?? undefined } : t));
+    try {
+      const res = await fetch(`/api/tasks/${id}`, {
+        method:  "PATCH",
+        headers: { "Content-Type": "application/json" },
+        // null clears the field (undefined would be dropped by JSON.stringify).
+        body:    JSON.stringify({ due }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? "Could not move the task");
+      setTasks(list => list.map(t => t.id === id ? data as Task : t));
+    } catch (err) {
+      setTasks(list => list.map(t => t.id === id ? prev : t));
+      setError(`${prev.title}: ${(err as Error).message}`);
+    }
+  }, [tasks]);
+
+  const dropZone = (target: string, due: string | null) => ({
+    onDragOver: (e: React.DragEvent) => {
+      if (!dragId.current) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      if (dragOver !== target) setDragOver(target);
+    },
+    onDragLeave: (e: React.DragEvent) => {
+      if (!(e.currentTarget as Element).contains(e.relatedTarget as Node)) setDragOver(null);
+    },
+    onDrop: (e: React.DragEvent) => {
+      e.preventDefault();
+      setDragOver(null);
+      const id = dragId.current;
+      dragId.current = null;
+      if (id) void moveDue(id, due);
+    },
+  });
+  const startDrag = useCallback((id: string | null) => {
+    dragId.current = id;
+    if (!id) setDragOver(null);
+  }, []);
+
   const handleTaskSaved = useCallback((updated: Task) => {
     setTasks(prev => prev.map(t => t.id === updated.id ? updated : t));
   }, []);
@@ -133,6 +196,14 @@ export default function CalendarClient({
           <button className="btn-ghost py-1 text-2xs" disabled={!month} onClick={() => goTo(addMonths(month, -1))} title="Previous month (←)">‹</button>
           <button className="btn-ghost py-1 text-2xs" disabled={!today} onClick={() => goTo(monthOf(today))} title="Today (t)">Today</button>
           <button className="btn-ghost py-1 text-2xs" disabled={!month} onClick={() => goTo(addMonths(month, 1))} title="Next month (→)">›</button>
+          <button
+            className={`btn-ghost py-1 text-2xs ml-2 ${showUndated !== "0" ? "text-primary" : ""}`}
+            onClick={() => setShowUndated(showUndated === "0" ? "" : "0")}
+            aria-pressed={showUndated !== "0"}
+            title="Tasks without due date – drag them onto a day"
+          >
+            No date ({undated.length})
+          </button>
         </div>
       </div>
 
@@ -173,6 +244,14 @@ export default function CalendarClient({
         )}
       </div>
 
+      {error && (
+        <div className="form-error mx-5 mt-2 flex items-center justify-between" role="alert">
+          <span>{error}</span>
+          <button className="bg-transparent border-0 cursor-pointer text-inherit" onClick={() => setError("")}>✕</button>
+        </div>
+      )}
+
+      <div className="flex-1 flex overflow-hidden">
       {/* Grid */}
       <div className="flex-1 overflow-auto">
         <div className="min-w-[720px] flex flex-col h-full">
@@ -213,9 +292,11 @@ export default function CalendarClient({
                       <div
                         key={day}
                         data-day={day}
+                        {...dropZone(day, day)}
                         className={[
-                          "flex flex-col gap-0.5 p-1 border-r border-divider last:border-r-0 min-w-0",
-                          inMonth ? "bg-background" : "bg-surface/40",
+                          "flex flex-col gap-0.5 p-1 border-r border-divider last:border-r-0 min-w-0 transition-colors duration-75",
+                          dragOver === day ? "bg-accent outline outline-1 outline-primary/60 -outline-offset-1"
+                            : inMonth ? "bg-background" : "bg-surface/40",
                         ].join(" ")}
                       >
                         <div className="flex items-center justify-between px-0.5">
@@ -228,7 +309,7 @@ export default function CalendarClient({
                           {dayTasks.length > 0 && <span className="text-[9px] text-dim">{dayTasks.length}</span>}
                         </div>
                         {shown.map(t => (
-                          <TaskChip key={t.id} task={t} today={today} epic={t.epic ? epicMap[t.epic] : undefined} onOpen={setDetailId} />
+                          <TaskChip key={t.id} task={t} today={today} epic={t.epic ? epicMap[t.epic] : undefined} onOpen={setDetailId} onDragStart={startDrag} />
                         ))}
                         {dayTasks.length > MAX_PER_DAY && (
                           <button
@@ -250,12 +331,51 @@ export default function CalendarClient({
         </div>
       </div>
 
+      {/* No due date: drag from here onto a day, or drop a task here to clear its date */}
+      {showUndated !== "0" && (
+        <aside
+          {...dropZone("__undated__", null)}
+          data-testid="calendar-undated"
+          className={[
+            "w-56 shrink-0 border-l border-secondary flex-col overflow-hidden hidden md:flex transition-colors duration-75",
+            dragOver === "__undated__" ? "bg-accent" : "bg-surface",
+          ].join(" ")}
+        >
+          <div className="px-3 py-2 border-b border-secondary flex flex-col gap-1.5">
+            <span className="label">No due date · {undated.length}</span>
+            <select
+              value={scopeSprint ? scopeSprint.id : UNDATED_ALL}
+              onChange={e => setUndatedScope(e.target.value)}
+              className="field-input py-0.5 text-2xs"
+              aria-label="Which tasks without due date"
+            >
+              <option value={UNDATED_ALL}>All open tasks</option>
+              {sprints.filter(s => s.status !== "closed").map(s => (
+                <option key={s.id} value={s.id}>{s.title}{s.status === "active" ? " ●" : ""}</option>
+              ))}
+            </select>
+          </div>
+          <div className="flex-1 overflow-y-auto p-2 flex flex-col gap-1">
+            {undated.length === 0 && (
+              <p className="text-2xs text-dim p-1">Every open task here has a due date.</p>
+            )}
+            {undated.map(t => (
+              <TaskChip key={t.id} task={t} today={today} epic={t.epic ? epicMap[t.epic] : undefined} onOpen={setDetailId} onDragStart={startDrag} />
+            ))}
+          </div>
+          <p className="text-[9px] text-dim px-3 py-1.5 border-t border-secondary leading-snug">
+            Drag onto a day to set the date · drop a task here to remove it
+          </p>
+        </aside>
+      )}
+      </div>
+
       {/* Legend */}
       <div className="flex items-center gap-3 px-5 py-1.5 border-t border-secondary bg-surface shrink-0 text-[9px] text-dim">
         <span className="border-l-2 border-l-error pl-1">overdue</span>
         <span className="border-l-2 border-l-success pl-1">done</span>
         <span>Sprints: <span className="text-primary">active</span> · <span className="text-info">planned</span> · closed</span>
-        <span className="ml-auto hidden sm:inline">← → month · t today</span>
+        <span className="ml-auto hidden sm:inline">drag to reschedule · ← → month · t today</span>
       </div>
 
       {detailId && (
