@@ -8,7 +8,7 @@ import { db } from "./db";
 import { epicIdBase, nextSprintId, uniqueEpicId } from "./ids";
 import {
   NOTIFICATION_PAGE_SIZE, assignmentNotification, commentNotifications, isNotificationKind, unblockedNotifications,
-  type NotificationKind,
+  type NotificationKind, dueReminderDrafts,
 } from "./notifications";
 import { creationEvent, diffTask, snapshotFromRow, type TaskEventView } from "./activity";
 import { computeBurndown, sprintDays, type Burndown } from "./burndown";
@@ -771,6 +771,50 @@ export async function getNotifications(recipient: string, before?: string | null
   return rows.map(toNotification);
 }
 
+/** Last reminder check per user: day + time, so the 30 s bell poll stays cheap. */
+const reminderChecks = new Map<string, { day: string; at: number }>();
+const REMINDER_CHECK_INTERVAL_MS = 5 * 60_000;
+
+/**
+ * Creates due-date reminders ("due today" / "overdue") for the user's open
+ * tasks – lazily on notification reads, so no cron job is needed. Each
+ * reminder is sent once per task, state and due date (see dueReminderDrafts).
+ * Checks at most every 5 minutes per user and day (in-memory, per process);
+ * errors are logged, never thrown, so the bell keeps working.
+ * Returns the number of new reminders.
+ */
+export async function ensureDueReminders(recipient: string, today: string): Promise<number> {
+  const last = reminderChecks.get(recipient);
+  const now  = Date.now();
+  if (last && last.day === today && now - last.at < REMINDER_CHECK_INTERVAL_MS) return 0;
+  reminderChecks.set(recipient, { day: today, at: now });
+  try {
+    if (!(await getBoardSettings()).dueReminders) return 0;
+    // "YYYY-MM-DD" strings compare like dates; odd old values are filtered by the pure helper.
+    const tasks = await db.task.findMany({
+      where:  { assignee: recipient, archived: false, status: { not: "done" }, due: { not: null, lte: today } },
+      select: { id: true, title: true, status: true, due: true, assignee: true },
+    });
+    if (tasks.length === 0) return 0;
+    const sent = await db.notification.findMany({
+      where:  { recipient, kind: "due", taskId: { in: tasks.map(t => t.id) } },
+      select: { taskId: true, commentBody: true },
+    });
+    const existing = new Map<string, Set<string>>();
+    for (const n of sent) {
+      const set = existing.get(n.taskId) ?? new Set<string>();
+      set.add(n.commentBody);
+      existing.set(n.taskId, set);
+    }
+    const drafts = dueReminderDrafts(recipient, tasks, existing, today);
+    if (drafts.length > 0) await db.notification.createMany({ data: drafts });
+    return drafts.length;
+  } catch (err) {
+    console.error("ensureDueReminders failed", err);
+    return 0;
+  }
+}
+
 /** Unread notifications of the recipient – all of them, not just the newest page. */
 export async function countUnreadNotifications(recipient: string): Promise<number> {
   return db.notification.count({ where: { recipient, read: false } });
@@ -1028,12 +1072,15 @@ export async function deleteEpic(id: string): Promise<DeleteEpicResult> {
 export interface BoardSettings {
   showStoryPoints: boolean;
   showComments:    boolean;
+  /** Assignees get "due today" / "overdue" notifications. */
+  dueReminders:    boolean;
 }
 
 const BOARD_SETTINGS_KEY = "board";
 const BOARD_SETTINGS_DEFAULT: BoardSettings = {
   showStoryPoints: true,
   showComments:    true,
+  dueReminders:    true,
 };
 
 export async function getBoardSettings(): Promise<BoardSettings> {

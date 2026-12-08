@@ -23,6 +23,7 @@ interface Invite {
 interface BoardSettings {
   showStoryPoints: boolean;
   showComments:    boolean;
+  dueReminders:    boolean;
 }
 
 interface Props {
@@ -346,6 +347,11 @@ export default function AdminClient({ initialUsers, initialInvites, currentUserI
                 key:   "showComments" as const,
                 label: "Comments / Messages",
                 desc:  "Zeigt den Kommentar-Bereich im Task-Detail an.",
+              },
+              {
+                key:   "dueReminders" as const,
+                label: "Due-Date Reminders",
+                desc:  "Assignees bekommen eine Benachrichtigung, wenn ein offener Task heute fällig oder überfällig ist (je Task und Fälligkeit einmal).",
               },
             ] as { key: keyof BoardSettings; label: string; desc: string }[]).map(({ key, label, desc }) => (
               <div

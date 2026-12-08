@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
 import CommandPalette from "@/components/CommandPalette";
 import { NOTIFICATIONS_CHANGED_EVENT } from "@/lib/notifications";
+import { localDay } from "@/lib/due";
 
 const nav = [
   { href: "/",        label: "Dashboard", icon: "◈" },
@@ -51,7 +52,8 @@ function NotificationBadge() {
   useEffect(() => {
     const load = () => {
       // Counts all unread notifications, not only the newest page.
-      fetch("/api/notifications?count=unread")
+      // Sending the local day also lets the server create due-date reminders.
+      fetch(`/api/notifications?count=unread&today=${localDay()}`)
         .then(r => r.json())
         .then(data => typeof data?.unread === "number" && setUnread(data.unread))
         .catch(() => {});

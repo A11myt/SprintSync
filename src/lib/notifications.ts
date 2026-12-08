@@ -6,12 +6,16 @@
 import { findMentions } from "./mentions";
 import { parseTaskIds } from "./bulk-plan";
 import type { Result } from "./validation";
+import { daysBetween, isDay } from "./due";
 
 export const ASSIGNED_MESSAGE = "assigned this task to you";
 
-export type NotificationKind = "assigned" | "mention" | "comment" | "unblocked";
+export type NotificationKind = "assigned" | "mention" | "comment" | "unblocked" | "due";
 
-export const NOTIFICATION_KINDS: readonly NotificationKind[] = ["assigned", "mention", "comment", "unblocked"];
+export const NOTIFICATION_KINDS: readonly NotificationKind[] = ["assigned", "mention", "comment", "unblocked", "due"];
+
+/** `commentAuthor` of due-date reminders (no person triggered them). */
+export const REMINDER_AUTHOR = "sprintsync";
 
 /** Notifications per page on /notifications and GET /api/notifications. */
 export const NOTIFICATION_PAGE_SIZE = 30;
@@ -109,6 +113,7 @@ export const NOTIFICATION_KIND_LABEL: Record<NotificationKind, string> = {
   mention:  "mentioned you",
   comment:  "commented",
   unblocked: "unblocked your task",
+  due:       "reminder",
 };
 
 /**
@@ -129,8 +134,8 @@ export function parseMarkRead(body: unknown): Result<{ ids: string[] | null }> {
 }
 
 export type NotificationQuery =
-  | { mode: "count" }
-  | { mode: "list"; before: string | null };
+  | { mode: "count"; today: string | null }
+  | { mode: "list"; before: string | null; today: string | null };
 
 /**
  * Query of GET /api/notifications:
@@ -138,18 +143,74 @@ export type NotificationQuery =
  * - `?before=<id>`      → the next older page after that notification
  * - `?count=unread`     → `{ unread: number }` over *all* notifications (bell)
  */
-export function parseNotificationQuery(params: URLSearchParams): Result<NotificationQuery> {
+export function parseNotificationQuery(params: URLSearchParams, now: Date = new Date()): Result<NotificationQuery> {
   const count  = params.get("count");
   const before = params.get("before");
+  const rawDay = params.get("today");
+  const today  = rawDay === null ? null : reminderDay(rawDay, now);
+  if (rawDay !== null && today === null) {
+    return { ok: false, errors: ["today must be the current day as YYYY-MM-DD"] };
+  }
   if (count !== null) {
     if (count !== "unread") return { ok: false, errors: ['count must be "unread"'] };
     if (before !== null)    return { ok: false, errors: ["count and before cannot be combined"] };
-    return { ok: true, value: { mode: "count" } };
+    return { ok: true, value: { mode: "count", today } };
   }
-  if (before === null) return { ok: true, value: { mode: "list", before: null } };
+  if (before === null) return { ok: true, value: { mode: "list", before: null, today } };
   const id = before.trim();
   if (!id || id.length > 100) return { ok: false, errors: ["before must be a notification id"] };
-  return { ok: true, value: { mode: "list", before: id } };
+  return { ok: true, value: { mode: "list", before: id, today } };
+}
+
+// ─── Due-date reminders ──────────────────────────────────────
+
+/**
+ * `?today=` sent by the browser (the viewer's local day – the server runs in
+ * UTC). Accepted only within one day of the server's UTC date, which covers
+ * every time zone; anything else is rejected so a client cannot fake dates
+ * far ahead and trigger reminders early.
+ */
+export function reminderDay(value: string, now: Date = new Date()): string | null {
+  if (!isDay(value)) return null;
+  const utcDay = now.toISOString().slice(0, 10);
+  return Math.abs(daysBetween(utcDay, value)) <= 1 ? value : null;
+}
+
+/** Reminder text; contains the due date so a moved date gets a fresh reminder. */
+export function dueReminderMessage(due: string, today: string): string | null {
+  if (!isDay(due)) return null;
+  const diff = daysBetween(today, due);
+  if (diff === 0) return `is due today (${due})`;
+  if (diff < 0)   return `is overdue – it was due on ${due}`;
+  return null;
+}
+
+/**
+ * Reminders for the assignee's open tasks that are due today or overdue.
+ * Each task gets at most one "due today" and one "overdue" reminder per due
+ * date: `existing` holds `taskId` → bodies of reminders already sent.
+ */
+export function dueReminderDrafts(
+  recipient: string,
+  tasks: readonly { id: string; title: string; status: string; due?: string | null; assignee?: string | null }[],
+  existing: ReadonlyMap<string, ReadonlySet<string>>,
+  today: string,
+): NotificationDraft[] {
+  const drafts: NotificationDraft[] = [];
+  for (const t of tasks) {
+    if (t.assignee !== recipient || t.status === "done" || !t.due) continue;
+    const message = dueReminderMessage(t.due, today);
+    if (!message || existing.get(t.id)?.has(message)) continue;
+    drafts.push({
+      recipient,
+      taskId:        t.id,
+      taskTitle:     t.title,
+      commentAuthor: REMINDER_AUTHOR,
+      commentBody:   message,
+      kind:          "due",
+    });
+  }
+  return drafts;
 }
 
 /**

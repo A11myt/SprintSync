@@ -38,6 +38,7 @@ const data = {
   notifyCommentRecipients: vi.fn(),
   getNotifications:        vi.fn(),
   countUnreadNotifications: vi.fn(),
+  ensureDueReminders:      vi.fn(),
   markNotificationsRead:   vi.fn(),
 };
 vi.mock("@/lib/data", () => data);
@@ -596,7 +597,24 @@ describe("notifications", () => {
     expect(data.getNotifications).not.toHaveBeenCalled();
   });
 
+  it("GET ?today= first creates due reminders for the session user, then counts", async () => {
+    data.countUnreadNotifications.mockResolvedValue(3);
+    const today = new Date().toISOString().slice(0, 10);
+    const res = await notificationsRoute.GET(req("GET", undefined, `http://test/api/notifications?count=unread&today=${today}`));
+    expect(res.status).toBe(200);
+    expect(data.ensureDueReminders).toHaveBeenCalledWith("bob", today);
+    expect(data.ensureDueReminders.mock.invocationCallOrder[0])
+      .toBeLessThan(data.countUnreadNotifications.mock.invocationCallOrder[0]);
+  });
+
+  it("GET without ?today= creates no reminders (older clients)", async () => {
+    data.countUnreadNotifications.mockResolvedValue(0);
+    await notificationsRoute.GET(req("GET", undefined, "http://test/api/notifications?count=unread"));
+    expect(data.ensureDueReminders).not.toHaveBeenCalled();
+  });
+
   it.each([
+    ["a far-away today", "?count=unread&today=2001-01-01"],
     ["unknown count", "?count=all"],
     ["empty before",  "?before="],
     ["both",          "?count=unread&before=n1"],
@@ -605,6 +623,7 @@ describe("notifications", () => {
     expect(res.status).toBe(400);
     expect(data.getNotifications).not.toHaveBeenCalled();
     expect(data.countUnreadNotifications).not.toHaveBeenCalled();
+    expect(data.ensureDueReminders).not.toHaveBeenCalled();
   });
 
   it("POST with ids marks only those, for the session user", async () => {

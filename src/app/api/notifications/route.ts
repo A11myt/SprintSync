@@ -2,10 +2,12 @@
  * GET  /api/notifications                → Newest page of the current user's notifications
  * GET  /api/notifications?before=<id>    → Next older page after that notification
  * GET  /api/notifications?count=unread   → `{ unread: number }` (all, not just one page)
+ *      `&today=YYYY-MM-DD` (viewer's local day) first creates due-date reminders
+ *      for the user's tasks due today/overdue (see ensureDueReminders)
  * POST /api/notifications       → Mark as read: empty body = all, `{ ids: string[] }` = only those
  */
 import { NextRequest, NextResponse } from "next/server";
-import { countUnreadNotifications, getNotifications, markNotificationsRead } from "@/lib/data";
+import { countUnreadNotifications, ensureDueReminders, getNotifications, markNotificationsRead } from "@/lib/data";
 import { auth } from "@/auth";
 import { errorResponse, invalid } from "@/lib/api";
 import { parseMarkRead, parseNotificationQuery } from "@/lib/notifications";
@@ -19,6 +21,7 @@ export async function GET(req: NextRequest) {
     if (!query.ok) return invalid(query.errors);
 
     const me = session.user.name!;
+    if (query.value.today) await ensureDueReminders(me, query.value.today);
     if (query.value.mode === "count") {
       return NextResponse.json({ unread: await countUnreadNotifications(me) });
     }

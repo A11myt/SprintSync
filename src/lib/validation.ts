@@ -258,7 +258,7 @@ export function parseEpicPatch(body: unknown): Result<EpicPatch> {
 
 // ─── Board settings ───────────────────────────────────────────
 
-export const BOARD_SETTING_KEYS = ["showStoryPoints", "showComments"] as const satisfies readonly (keyof BoardSettings)[];
+export const BOARD_SETTING_KEYS = ["showStoryPoints", "showComments", "dueReminders"] as const satisfies readonly (keyof BoardSettings)[];
 
 /**
  * PATCH /api/settings: only known keys with boolean values. `null` is not
