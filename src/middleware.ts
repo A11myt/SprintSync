@@ -4,7 +4,9 @@ import { NextResponse } from "next/server";
 
 const { auth } = NextAuth(authConfig);
 
-const PUBLIC_API_PREFIXES = ["/api/auth", "/api/sync", "/api/setup", "/api/invites/"];
+// "/api/calendar/<token>" is the iCal feed (secret token instead of a session);
+// "/api/calendar" itself (token management) stays protected.
+const PUBLIC_API_PREFIXES = ["/api/auth", "/api/sync", "/api/setup", "/api/invites/", "/api/calendar/"];
 
 export default auth((req) => {
   const { pathname } = req.nextUrl;

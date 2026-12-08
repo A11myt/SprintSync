@@ -39,6 +39,10 @@ const data = {
   getNotifications:        vi.fn(),
   countUnreadNotifications: vi.fn(),
   ensureDueReminders:      vi.fn(),
+  getCalendarToken:        vi.fn(),
+  rotateCalendarToken:     vi.fn(),
+  revokeCalendarToken:     vi.fn(),
+  getCalendarFeed:         vi.fn(),
   markNotificationsRead:   vi.fn(),
 };
 vi.mock("@/lib/data", () => data);
@@ -55,6 +59,8 @@ const commentsRoute      = await import("../tasks/[id]/comments/route");
 const notificationsRoute = await import("../notifications/route");
 const checklistRoute     = await import("../tasks/[id]/checklist/route");
 const dependenciesRoute  = await import("../tasks/[id]/dependencies/route");
+const calendarRoute      = await import("../calendar/route");
+const calendarFeedRoute  = await import("../calendar/[token]/route");
 
 const admin  = { user: { name: "ada",  role: "admin",  permissions: [] } };
 const member = { user: { name: "bob",  role: "member", permissions: [] } };
@@ -97,6 +103,9 @@ describe("session check", () => {
     ["DELETE dependencies",       () => dependenciesRoute.DELETE(req("DELETE", undefined, "http://test/api/x?blocker=t2"), ctx("t1"))],
     ["GET /api/notifications",    () => notificationsRoute.GET(req("GET"))],
     ["POST /api/notifications",   () => notificationsRoute.POST(req("POST"))],
+    ["GET /api/calendar",         () => calendarRoute.GET()],
+    ["POST /api/calendar",        () => calendarRoute.POST()],
+    ["DELETE /api/calendar",      () => calendarRoute.DELETE()],
   ])("%s → 401 without session, no data access", async (_name, call) => {
     auth.mockResolvedValue(null);
     const res = await call();
@@ -701,5 +710,61 @@ describe("dependencies (/api/tasks/[id]/dependencies)", () => {
   it("maps unexpected errors (e.g. serialization failure) without leaking internals", async () => {
     data.addDependency.mockRejectedValueOnce(Object.assign(new Error("boom"), { code: "P2034" }));
     expect((await dependenciesRoute.POST(req("POST", { blocker: "t2" }), ctx("t1"))).status).toBe(409);
+  });
+});
+
+describe("calendar subscription", () => {
+  const TOKEN = "abcdefghijklmnopqrstuvwxyz012-_9";
+  const withId = { user: { ...member.user, id: "u-bob" } };
+  const feedCtx = (token: string) => ({ params: Promise.resolve({ token }) });
+
+  it("manages only the session user's token", async () => {
+    auth.mockResolvedValue(withId);
+    data.getCalendarToken.mockResolvedValue(null);
+    expect(await (await calendarRoute.GET()).json()).toEqual({ token: null });
+    expect(data.getCalendarToken).toHaveBeenCalledWith("u-bob");
+
+    data.rotateCalendarToken.mockResolvedValue(TOKEN);
+    const created = await calendarRoute.POST();
+    expect(created.status).toBe(201);
+    expect(await created.json()).toEqual({ token: TOKEN });
+    expect(data.rotateCalendarToken).toHaveBeenCalledWith("u-bob");
+
+    expect((await calendarRoute.DELETE()).status).toBe(204);
+    expect(data.revokeCalendarToken).toHaveBeenCalledWith("u-bob");
+  });
+
+  it("feed: malformed tokens → 404 without a lookup, unknown tokens → 404", async () => {
+    auth.mockResolvedValue(null); // calendar apps have no session
+    expect((await calendarFeedRoute.GET(req("GET"), feedCtx("nope.ics"))).status).toBe(404);
+    expect(data.getCalendarFeed).not.toHaveBeenCalled();
+
+    data.getCalendarFeed.mockResolvedValue(null);
+    expect((await calendarFeedRoute.GET(req("GET"), feedCtx(`${TOKEN}.ics`))).status).toBe(404);
+    expect(data.getCalendarFeed).toHaveBeenCalledWith(TOKEN);
+  });
+
+  it("feed: serves text/calendar, ?mine=1 keeps only the owner's tasks", async () => {
+    auth.mockResolvedValue(null);
+    data.getCalendarFeed.mockResolvedValue({
+      username: "bob",
+      tasks: [
+        { id: "t1", title: "Mine",   status: "todo", priority: "medium", due: "2026-12-10", assignee: "bob" },
+        { id: "t2", title: "Theirs", status: "todo", priority: "medium", due: "2026-12-11", assignee: "ada" },
+      ],
+      sprints: [], epics: [],
+    });
+    const all = await calendarFeedRoute.GET(req("GET", undefined, `http://test/api/calendar/${TOKEN}.ics`), feedCtx(`${TOKEN}.ics`));
+    expect(all.status).toBe(200);
+    expect(all.headers.get("content-type")).toBe("text/calendar; charset=utf-8");
+    const allText = await all.text();
+    expect(allText).toContain("SUMMARY:Mine");
+    expect(allText).toContain("SUMMARY:Theirs");
+
+    const mine = await calendarFeedRoute.GET(req("GET", undefined, `http://test/api/calendar/${TOKEN}.ics?mine=1`), feedCtx(`${TOKEN}.ics`));
+    const mineText = await mine.text();
+    expect(mineText).toContain("SUMMARY:Mine");
+    expect(mineText).not.toContain("Theirs");
+    expect(mineText).toContain("X-WR-CALNAME:SprintSync – bob (mine)");
   });
 });

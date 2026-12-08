@@ -8,6 +8,7 @@ import { ASSIGNEE_ME, ASSIGNEE_NONE, assigneeOptions, matchesAssignee } from "@/
 import { addMonths, monthGrid, monthOf, overdueTasks, sprintSpans, tasksByDay, undatedTasks } from "@/lib/calendar";
 import { dueState } from "@/lib/due";
 import TaskDetailModal from "@/components/TaskDetailModal";
+import CalendarSubscribe from "@/components/CalendarSubscribe";
 
 interface Props {
   initialTasks:   Task[];
@@ -83,6 +84,7 @@ export default function CalendarClient({
   const [undatedScope,   setUndatedScope]   = usePersistentFilter("calendar_undatedScope");
   const [showUndated,    setShowUndated]    = usePersistentFilter("calendar_showUndated");
   const [dragOver, setDragOver] = useState<string | null>(null);
+  const [showSubscribe, setShowSubscribe] = useState(false);
   const [error, setError]       = useState("");
   const dragId = useRef<string | null>(null);
 
@@ -103,7 +105,7 @@ export default function CalendarClient({
   // ←/→ switch months, "t" jumps to today (ignored while typing or in the dialog).
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      if (detailId || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (detailId || showSubscribe || e.metaKey || e.ctrlKey || e.altKey) return;
       const el = e.target as HTMLElement;
       if (el.closest("input, textarea, select, [contenteditable=true]")) return;
       if (!month) return;
@@ -113,7 +115,7 @@ export default function CalendarClient({
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, [month, today, detailId, goTo]);
+  }, [month, today, detailId, showSubscribe, goTo]);
 
   const epicMap = useMemo(() => Object.fromEntries(epics.map(e => [e.id, e])), [epics]);
   const assigneeNames = assigneeOptions(users, tasks, currentUser, filterAssignee);
@@ -203,6 +205,9 @@ export default function CalendarClient({
             title="Tasks without due date – drag them onto a day"
           >
             No date ({undated.length})
+          </button>
+          <button className="btn-ghost py-1 text-2xs" onClick={() => setShowSubscribe(true)} title="Subscribe via iCal in your calendar app">
+            Subscribe
           </button>
         </div>
       </div>
@@ -377,6 +382,8 @@ export default function CalendarClient({
         <span>Sprints: <span className="text-primary">active</span> · <span className="text-info">planned</span> · closed</span>
         <span className="ml-auto hidden sm:inline">drag to reschedule · ← → month · t today</span>
       </div>
+
+      {showSubscribe && <CalendarSubscribe onClose={() => setShowSubscribe(false)} />}
 
       {detailId && (
         <TaskDetailModal

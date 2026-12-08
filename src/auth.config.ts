@@ -16,6 +16,7 @@ const PUBLIC_PREFIXES = [
   "/api/sync",
   "/api/setup",       // first user creation (only when no users exist)
   "/api/invites/",    // invite acceptance (token in path)
+  "/api/calendar/",   // iCal feed (secret token in path)
   "/invite/",
 ];
 

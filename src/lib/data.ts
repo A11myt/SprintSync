@@ -19,6 +19,7 @@ import { bulkEditChanges, type BulkEditPatch } from "./bulk-edit";
 import { detachFromDeletedSprint, sprintDeleteBlocker } from "./sprint-delete";
 import { MAX_TAGS, storedBoardSettings } from "./validation";
 import { applyChecklistOp, type ChecklistOp } from "./checklist";
+import { newCalendarToken } from "./ical";
 import {
   addDependencyProblem, dependencyView, planSyncDependencies,
   type AddDependencyProblem, type SyncBlockers, type DependencyEdge, type DependencyTask, type DependencyView,
@@ -1104,4 +1105,57 @@ export async function updateBoardSettings(
     update: { value: JSON.stringify(next) },
   });
   return next;
+}
+
+// ─── Calendar feed tokens ─────────────────────────────────────
+// Stored in the Setting table (no migration): one row token → user id for the
+// public feed lookup, one row user id → token for the owner's settings.
+
+const calTokenKey = (token: string)  => `calendar-token:${token}`;
+const calUserKey  = (userId: string) => `calendar-user:${userId}`;
+
+/** The user's current feed token, or null if none was created (or it was revoked). */
+export async function getCalendarToken(userId: string): Promise<string | null> {
+  const row = await db.setting.findUnique({ where: { key: calUserKey(userId) } });
+  return row?.value || null;
+}
+
+/** Creates a new feed token for the user; an older one stops working at once. */
+export async function rotateCalendarToken(userId: string): Promise<string> {
+  const token = newCalendarToken();
+  await db.$transaction(async tx => {
+    const old = await tx.setting.findUnique({ where: { key: calUserKey(userId) } });
+    if (old?.value) await tx.setting.deleteMany({ where: { key: calTokenKey(old.value) } });
+    await tx.setting.upsert({
+      where:  { key: calUserKey(userId) },
+      create: { key: calUserKey(userId), value: token },
+      update: { value: token },
+    });
+    await tx.setting.create({ data: { key: calTokenKey(token), value: userId } });
+  });
+  return token;
+}
+
+/** Deletes the user's feed token; subscribed calendars get 404 from then on. */
+export async function revokeCalendarToken(userId: string): Promise<void> {
+  await db.$transaction(async tx => {
+    const old = await tx.setting.findUnique({ where: { key: calUserKey(userId) } });
+    if (old?.value) await tx.setting.deleteMany({ where: { key: calTokenKey(old.value) } });
+    await tx.setting.deleteMany({ where: { key: calUserKey(userId) } });
+  });
+}
+
+/**
+ * Data for the public feed of a token: null if the token is unknown or its
+ * user was deleted meanwhile. Archived tasks are left out.
+ */
+export async function getCalendarFeed(token: string): Promise<{
+  username: string; tasks: Task[]; sprints: Sprint[]; epics: Epic[];
+} | null> {
+  const row = await db.setting.findUnique({ where: { key: calTokenKey(token) } });
+  if (!row) return null;
+  const user = await db.user.findUnique({ where: { id: row.value }, select: { username: true } });
+  if (!user) return null;
+  const [tasks, sprints, epics] = await Promise.all([getTasks(), getSprints(), getEpics()]);
+  return { username: user.username, tasks, sprints, epics };
 }
