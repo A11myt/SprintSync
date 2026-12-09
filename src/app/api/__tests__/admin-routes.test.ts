@@ -1,5 +1,5 @@
 /**
- * Wiring tests for the epic, user, invite, setup, settings and sync routes –
+ * Wiring tests for the epic, user, invite, setup, settings, sync and account routes –
  * same approach as routes.test.ts, but these routes also talk to Prisma
  * directly, so `@/lib/db` is mocked as well. Checks session/admin checks,
  * validation → 400, status mapping and what gets written; not the queries.
@@ -47,6 +47,8 @@ const inviteRoute   = await import("../invites/[token]/route");
 const setupRoute    = await import("../setup/route");
 const settingsRoute = await import("../settings/route");
 const syncRoute     = await import("../sync/route");
+const passwordRoute = await import("../account/password/route");
+const { hashPassword, verifyPassword } = await import("@/lib/auth-helpers");
 
 const admin  = { user: { id: "u-ada", name: "ada", role: "admin",  permissions: [] } };
 const member = { user: { id: "u-bob", name: "bob", role: "member", permissions: ["canDelete"] } };
@@ -468,5 +470,56 @@ describe("sync", () => {
     const { tasks } = await (await syncRoute.GET(req("GET", undefined, key))).json();
     expect(db.taskDependency.findMany.mock.calls[0][0]).not.toHaveProperty("where");
     expect(tasks.map((t: { blockedBy: string[] }) => t.blockedBy)).toEqual([["old-archived", "t2"], []]);
+  });
+});
+
+describe("account: change own password", () => {
+  const stored = hashPassword("old-secret");
+  const userRow = { passwordHash: stored.hash, passwordSalt: stored.salt };
+
+  it("401 without session", async () => {
+    auth.mockResolvedValue(null);
+    const res = await passwordRoute.POST(req("POST", { current: "old-secret", next: "new-secret" }));
+    expect(res.status).toBe(401);
+    expect(db.user.update).not.toHaveBeenCalled();
+  });
+
+  it("400 on invalid payload, nothing read or written", async () => {
+    auth.mockResolvedValue(member);
+    const res = await passwordRoute.POST(req("POST", { current: "old-secret", next: "abc" }));
+    expect(res.status).toBe(400);
+    expect(db.user.findUnique).not.toHaveBeenCalled();
+    expect(db.user.update).not.toHaveBeenCalled();
+  });
+
+  it("changes the password of the signed-in user (members too)", async () => {
+    auth.mockResolvedValue(member);
+    db.user.findUnique.mockResolvedValue(userRow);
+    db.user.update.mockResolvedValue({});
+    const res = await passwordRoute.POST(req("POST", { current: "old-secret", next: "new-secret" }));
+    expect(res.status).toBe(200);
+    expect(db.user.findUnique.mock.calls[0][0].where).toEqual({ id: "u-bob" });
+    const { where, data: written } = db.user.update.mock.calls[0][0];
+    expect(where).toEqual({ id: "u-bob" });
+    expect(verifyPassword("new-secret", written.passwordSalt, written.passwordHash)).toBe(true);
+  });
+
+  it("403 on wrong current password, 429 after 5 failures", async () => {
+    auth.mockResolvedValue({ user: { ...member.user, id: "u-limit" } });
+    db.user.findUnique.mockResolvedValue(userRow);
+    for (let i = 0; i < 5; i++) {
+      const res = await passwordRoute.POST(req("POST", { current: "wrong-one", next: "new-secret" }));
+      expect(res.status).toBe(403);
+    }
+    const blocked = await passwordRoute.POST(req("POST", { current: "old-secret", next: "new-secret" }));
+    expect(blocked.status).toBe(429);
+    expect(db.user.update).not.toHaveBeenCalled();
+  });
+
+  it("404 when the user was deleted meanwhile", async () => {
+    auth.mockResolvedValue(member);
+    db.user.findUnique.mockResolvedValue(null);
+    const res = await passwordRoute.POST(req("POST", { current: "old-secret", next: "new-secret" }));
+    expect(res.status).toBe(404);
   });
 });

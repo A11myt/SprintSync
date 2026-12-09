@@ -268,6 +268,15 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             <kbd className="ml-auto text-2xs bg-background border border-secondary
                             px-1 rounded-[2px] leading-none py-0.5">⌘K</kbd>
           </button>
+          <Link
+            href="/account"
+            onClick={closeSidebar}
+            className={navLinkClass(pathname.startsWith("/account"))}
+            title="Account settings"
+          >
+            <span className={navIconClass(pathname.startsWith("/account"))}>◐</span>
+            <span className="truncate">Account{session?.user?.name ? ` · @${session.user.name}` : ""}</span>
+          </Link>
           {isAdmin && (
             <Link
               href="/admin"
