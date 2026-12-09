@@ -571,15 +571,16 @@ describe("account: notification preferences", () => {
 
   it("GET returns the own muted kinds, ignoring stale values", async () => {
     auth.mockResolvedValue(member);
-    db.user.findUnique.mockResolvedValue({ mutedNotifications: ["due", "gone"] });
+    db.user.findUnique.mockResolvedValue({ mutedNotifications: ["due", "gone"], remindDueTomorrow: true });
     const res = await prefsRoute.GET();
-    expect(await res.json()).toEqual({ mutedNotifications: ["due"] });
+    expect(await res.json()).toEqual({ mutedNotifications: ["due"], remindDueTomorrow: true });
     expect(db.user.findUnique.mock.calls[0][0].where).toEqual({ id: "u-bob" });
   });
 
   it.each([
     [{ mutedNotifications: ["spam"] }, "Unknown notification kinds: spam"],
     [{ mutedNotifications: "due" },    "mutedNotifications must be an array"],
+    [{ remindDueTomorrow: "yes" },     "remindDueTomorrow must be a boolean"],
     [{},                               "Nothing to update"],
     [[],                               "Invalid JSON body"],
   ])("PATCH %j → 400 %s", async (body, error) => {
@@ -592,11 +593,18 @@ describe("account: notification preferences", () => {
 
   it("PATCH writes the normalized list for the signed-in user", async () => {
     auth.mockResolvedValue(member);
-    db.user.update.mockResolvedValue({ mutedNotifications: ["comment", "due"] });
+    db.user.update.mockResolvedValue({ mutedNotifications: ["comment", "due"], remindDueTomorrow: false });
     const res = await prefsRoute.PATCH(req("PATCH", { mutedNotifications: ["due", "comment"] }));
     expect(res.status).toBe(200);
     expect(db.user.update.mock.calls[0][0]).toMatchObject({
       where: { id: "u-bob" }, data: { mutedNotifications: ["comment", "due"] },
     });
+  });
+
+  it("PATCH remindDueTomorrow leaves the muted list alone", async () => {
+    auth.mockResolvedValue(member);
+    db.user.update.mockResolvedValue({ mutedNotifications: [], remindDueTomorrow: true });
+    expect((await prefsRoute.PATCH(req("PATCH", { remindDueTomorrow: true }))).status).toBe(200);
+    expect(db.user.update.mock.calls[0][0].data).toEqual({ remindDueTomorrow: true });
   });
 });

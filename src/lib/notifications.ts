@@ -176,17 +176,22 @@ export function reminderDay(value: string, now: Date = new Date()): string | nul
   return Math.abs(daysBetween(utcDay, value)) <= 1 ? value : null;
 }
 
-/** Reminder text; contains the due date so a moved date gets a fresh reminder. */
-export function dueReminderMessage(due: string, today: string): string | null {
+/**
+ * Reminder text; contains the due date so a moved date gets a fresh reminder.
+ * `tomorrow` (per-user opt-in) adds a warning the day before.
+ */
+export function dueReminderMessage(due: string, today: string, tomorrow = false): string | null {
   if (!isDay(due)) return null;
   const diff = daysBetween(today, due);
+  if (diff === 1 && tomorrow) return `is due tomorrow (${due})`;
   if (diff === 0) return `is due today (${due})`;
   if (diff < 0)   return `is overdue – it was due on ${due}`;
   return null;
 }
 
 /**
- * Reminders for the assignee's open tasks that are due today or overdue.
+ * Reminders for the assignee's open tasks that are due today or overdue
+ * (with `tomorrow`, also those due tomorrow).
  * Each task gets at most one "due today" and one "overdue" reminder per due
  * date: `existing` holds `taskId` → bodies of reminders already sent.
  */
@@ -195,11 +200,12 @@ export function dueReminderDrafts(
   tasks: readonly { id: string; title: string; status: string; due?: string | null; assignee?: string | null }[],
   existing: ReadonlyMap<string, ReadonlySet<string>>,
   today: string,
+  tomorrow = false,
 ): NotificationDraft[] {
   const drafts: NotificationDraft[] = [];
   for (const t of tasks) {
     if (t.assignee !== recipient || t.status === "done" || !t.due) continue;
-    const message = dueReminderMessage(t.due, today);
+    const message = dueReminderMessage(t.due, today, tomorrow);
     if (!message || existing.get(t.id)?.has(message)) continue;
     drafts.push({
       recipient,

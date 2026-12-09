@@ -21,6 +21,7 @@ import { MAX_TAGS, storedBoardSettings } from "./validation";
 import { applyChecklistOp, type ChecklistOp } from "./checklist";
 import { newCalendarToken } from "./ical";
 import { storedMutedKinds, withoutMuted } from "./notification-prefs";
+import { addDays } from "./due";
 import {
   addDependencyProblem, dependencyView, planSyncDependencies,
   type AddDependencyProblem, type SyncBlockers, type DependencyEdge, type DependencyTask, type DependencyView,
@@ -807,9 +808,18 @@ export async function ensureDueReminders(recipient: string, today: string): Prom
   reminderChecks.set(recipient, { day: today, at: now });
   try {
     if (!(await getBoardSettings()).dueReminders) return 0;
+    const user = await db.user.findUnique({
+      where:  { username: recipient },
+      select: { remindDueTomorrow: true, mutedNotifications: true },
+    });
+    if (user && storedMutedKinds(user.mutedNotifications).has("due")) return 0;
+    const tomorrow = user?.remindDueTomorrow ?? false;
     // "YYYY-MM-DD" strings compare like dates; odd old values are filtered by the pure helper.
     const tasks = await db.task.findMany({
-      where:  { assignee: recipient, archived: false, status: { not: "done" }, due: { not: null, lte: today } },
+      where:  {
+        assignee: recipient, archived: false, status: { not: "done" },
+        due: { not: null, lte: tomorrow ? addDays(today, 1) : today },
+      },
       select: { id: true, title: true, status: true, due: true, assignee: true },
     });
     if (tasks.length === 0) return 0;
@@ -823,7 +833,7 @@ export async function ensureDueReminders(recipient: string, today: string): Prom
       set.add(n.commentBody);
       existing.set(n.taskId, set);
     }
-    return await deliverNotifications(dueReminderDrafts(recipient, tasks, existing, today));
+    return await deliverNotifications(dueReminderDrafts(recipient, tasks, existing, today, tomorrow));
   } catch (err) {
     console.error("ensureDueReminders failed", err);
     return 0;

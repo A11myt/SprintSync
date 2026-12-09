@@ -5,6 +5,7 @@ import { signIn, signOut } from "next-auth/react";
 import { PASSWORD_MIN_LENGTH } from "@/lib/credentials";
 import { NOTIFICATION_KINDS, type NotificationKind } from "@/lib/notifications";
 import { NOTIFICATION_KIND_LABELS } from "@/lib/notification-prefs";
+import { CalendarSubscribePanel } from "@/components/CalendarSubscribe";
 
 interface Props {
   username:    string;
@@ -12,6 +13,7 @@ interface Props {
   permissions: string[];
   createdAt:   string;
   initialMuted: NotificationKind[];
+  initialDueTomorrow: boolean;
   /** Global switch (Admin → Board); when off, nobody gets due reminders. */
   dueRemindersEnabled: boolean;
 }
@@ -102,19 +104,22 @@ function PasswordSection({ username }: { username: string }) {
 
 // ─── Notifications ─────────────────────────────────────────────
 
-function NotificationsSection({ initialMuted, dueRemindersEnabled }: {
-  initialMuted: NotificationKind[];
+type Prefs = { mutedNotifications: NotificationKind[]; remindDueTomorrow: boolean };
+
+function NotificationsSection({ initial, dueRemindersEnabled }: {
+  initial: Prefs;
   dueRemindersEnabled: boolean;
 }) {
-  const [muted, setMuted]   = useState<NotificationKind[]>(initialMuted);
+  const [prefs, setPrefs]   = useState<Prefs>(initial);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved]   = useState(false);
   const [error, setError]   = useState("");
+  const muted = prefs.mutedNotifications;
 
-  const toggle = async (kind: NotificationKind) => {
-    const next = muted.includes(kind) ? muted.filter(k => k !== kind) : [...muted, kind];
-    const prev = muted;
-    setMuted(next);
+  /** Optimistic update; rolls back when the server refuses. */
+  const save = async (patch: Partial<Prefs>) => {
+    const prev = prefs;
+    setPrefs({ ...prefs, ...patch });
     setSaving(true);
     setSaved(false);
     setError("");
@@ -122,19 +127,22 @@ function NotificationsSection({ initialMuted, dueRemindersEnabled }: {
       const res = await fetch("/api/account/preferences", {
         method:  "PATCH",
         headers: { "Content-Type": "application/json" },
-        body:    JSON.stringify({ mutedNotifications: next }),
+        body:    JSON.stringify(patch),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error ?? "Error");
-      setMuted(json.mutedNotifications);
+      setPrefs(json);
       setSaved(true);
     } catch (err) {
-      setMuted(prev);
+      setPrefs(prev);
       setError(err instanceof Error ? err.message : "Error");
     } finally {
       setSaving(false);
     }
   };
+
+  const toggle = (kind: NotificationKind) =>
+    save({ mutedNotifications: muted.includes(kind) ? muted.filter(k => k !== kind) : [...muted, kind] });
 
   return (
     <section className="mb-8">
@@ -160,6 +168,17 @@ function NotificationsSection({ initialMuted, dueRemindersEnabled }: {
                   {desc}
                   {globallyOff && <span className="text-warning"> Currently off for everyone (Admin → Board).</span>}
                 </div>
+                {kind === "due" && on && (
+                  <label className="flex items-center gap-1.5 mt-1.5 text-2xs text-muted cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={prefs.remindDueTomorrow}
+                      disabled={saving}
+                      onChange={e => save({ remindDueTomorrow: e.target.checked })}
+                    />
+                    Also the day before (“due tomorrow”)
+                  </label>
+                )}
               </div>
               <button
                 role="switch"
@@ -186,6 +205,19 @@ function NotificationsSection({ initialMuted, dueRemindersEnabled }: {
         })}
       </div>
       {error && <div className="form-error mt-2">{error}</div>}
+    </section>
+  );
+}
+
+// ─── Calendar feed ─────────────────────────────────────────────
+
+function CalendarSection() {
+  return (
+    <section className="mb-8">
+      <div className="mb-3"><span className="label">Calendar subscription</span></div>
+      <div className="bg-surface border border-secondary rounded-sm px-4 py-3 max-w-md">
+        <CalendarSubscribePanel />
+      </div>
     </section>
   );
 }
@@ -224,7 +256,7 @@ function SessionsSection() {
           <div className="text-xs font-medium text-ink mb-0.5">Sign out everywhere</div>
           <div className="text-2xs text-muted">
             Ends all sessions on every device, e.g. after using a shared computer.
-            Calendar feed links stay valid (manage them under Calendar → Subscribe).
+            Calendar subscription links stay valid (see above).
           </div>
           {error && <div className="form-error mt-1">{error}</div>}
         </div>
@@ -239,7 +271,7 @@ function SessionsSection() {
 // ─── Page ──────────────────────────────────────────────────────
 
 export default function AccountClient({
-  username, role, permissions, createdAt, initialMuted, dueRemindersEnabled,
+  username, role, permissions, createdAt, initialMuted, initialDueTomorrow, dueRemindersEnabled,
 }: Props) {
   return (
     <div className="p-4 sm:p-6 max-w-4xl overflow-y-auto">
@@ -266,7 +298,11 @@ export default function AccountClient({
       </section>
 
       <PasswordSection username={username} />
-      <NotificationsSection initialMuted={initialMuted} dueRemindersEnabled={dueRemindersEnabled} />
+      <NotificationsSection
+        initial={{ mutedNotifications: initialMuted, remindDueTomorrow: initialDueTomorrow }}
+        dueRemindersEnabled={dueRemindersEnabled}
+      />
+      <CalendarSection />
       <SessionsSection />
     </div>
   );

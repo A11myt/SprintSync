@@ -16,7 +16,8 @@ export default async function AccountPage() {
   const [user, boardSettings] = await Promise.all([
     db.user.findUnique({
       where:  { id: session.user.id },
-      select: { username: true, role: true, permissions: true, createdAt: true, mutedNotifications: true },
+      select: { username: true, role: true, permissions: true, createdAt: true,
+                mutedNotifications: true, remindDueTomorrow: true },
     }),
     getBoardSettings(),
   ]);
@@ -31,6 +32,7 @@ export default async function AccountPage() {
         permissions={user.permissions}
         createdAt={user.createdAt.toISOString()}
         initialMuted={NOTIFICATION_KINDS.filter(k => muted.has(k))}
+        initialDueTomorrow={user.remindDueTomorrow}
         dueRemindersEnabled={boardSettings.dueReminders}
       />
     </AppLayout>

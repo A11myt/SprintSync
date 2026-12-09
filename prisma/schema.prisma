@@ -20,6 +20,8 @@ model User {
   sessionVersion Int    @default(0)
   /// Notification kinds the user switched off (see src/lib/notification-prefs.ts).
   mutedNotifications String[] @default([])
+  /// Opt-in: due reminder already the day before ("due tomorrow").
+  remindDueTomorrow Boolean @default(false)
   createdAt    DateTime @default(now())
 }
 
