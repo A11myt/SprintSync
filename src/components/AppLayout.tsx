@@ -144,6 +144,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const stored = localStorage.getItem("theme") as "dark" | "light" | null;
     if (stored) setTheme(stored);
+    // /account → Appearance switches the theme without a reload
+    const onChange = (e: Event) => setTheme((e as CustomEvent<"dark" | "light">).detail);
+    window.addEventListener("vaultboard:theme", onChange);
+    return () => window.removeEventListener("vaultboard:theme", onChange);
   }, []);
 
   const toggleTheme = () => {
@@ -151,6 +155,16 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     setTheme(next);
     localStorage.setItem("theme", next);
     document.documentElement.classList.toggle("light", next === "light");
+    // Theme saved on the account (/account → Appearance): update it there so
+    // other devices follow. Fire and forget, the local switch already happened.
+    // With "Per device" the toggle stays local as before.
+    if (session?.user?.theme) {
+      fetch("/api/account/preferences", {
+        method:  "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body:    JSON.stringify({ theme: next }),
+      }).catch(() => {});
+    }
   };
 
   const router = useRouter();
@@ -268,6 +282,15 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             <kbd className="ml-auto text-2xs bg-background border border-secondary
                             px-1 rounded-[2px] leading-none py-0.5">⌘K</kbd>
           </button>
+          <Link
+            href="/account"
+            onClick={closeSidebar}
+            className={navLinkClass(pathname.startsWith("/account"))}
+            title="Account settings"
+          >
+            <span className={navIconClass(pathname.startsWith("/account"))}>◐</span>
+            <span className="truncate">Account{session?.user?.name ? ` · @${session.user.name}` : ""}</span>
+          </Link>
           {isAdmin && (
             <Link
               href="/admin"

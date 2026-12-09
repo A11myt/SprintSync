@@ -178,6 +178,12 @@ describe("due reminders", () => {
     expect(dueReminderMessage("bad", "2026-12-08")).toBeNull();
   });
 
+  it("warns the day before only when asked to", () => {
+    expect(dueReminderMessage("2026-12-09", "2026-12-08", true)).toBe("is due tomorrow (2026-12-09)");
+    expect(dueReminderMessage("2026-12-10", "2026-12-08", true)).toBeNull();
+    expect(dueReminderMessage("2026-12-08", "2026-12-08", true)).toBe("is due today (2026-12-08)");
+  });
+
   const tasks = [
     { id: "a", title: "A", status: "todo",   due: "2026-12-08", assignee: "anna" },
     { id: "b", title: "B", status: "review", due: "2026-12-01", assignee: "anna" },
@@ -202,6 +208,9 @@ describe("due reminders", () => {
       ["b", new Set(["is overdue – it was due on 2026-11-30"])],
     ]);
     expect(dueReminderDrafts("anna", tasks, sent, "2026-12-08").map(d => d.taskId)).toEqual(["b"]);
+    // With the opt-in, a task due tomorrow gets its own (earlier) reminder.
+    expect(dueReminderDrafts("anna", tasks, sent, "2026-12-19", true).map(d => d.commentBody))
+      .toEqual(["is overdue – it was due on 2026-12-08", "is overdue – it was due on 2026-12-01", "is due tomorrow (2026-12-20)"]);
     // Next day: "a" is now overdue → one more reminder.
     expect(dueReminderDrafts("anna", tasks, sent, "2026-12-09").map(d => d.commentBody))
       .toEqual(["is overdue – it was due on 2026-12-08", "is overdue – it was due on 2026-12-01"]);

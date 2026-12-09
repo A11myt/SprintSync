@@ -6,6 +6,10 @@ declare module "next-auth" {
       id:          string;
       role:        string;
       permissions: string[];
+      /** "dark" | "light" | null (see src/lib/user-prefs.ts) */
+      theme?:      string | null;
+      /** start page key | null (see src/lib/user-prefs.ts) */
+      startPage?:  string | null;
     } & import("next-auth").DefaultSession["user"];
   }
 }
@@ -17,7 +21,9 @@ const PUBLIC_PREFIXES = [
   "/api/setup",       // first user creation (only when no users exist)
   "/api/invites/",    // invite acceptance (token in path)
   "/api/calendar/",   // iCal feed (secret token in path)
+  "/api/reset/",      // password reset link (secret token in path)
   "/invite/",
+  "/reset/",
 ];
 
 // Edge-safe config: no Node.js modules, no DB calls.
@@ -45,6 +51,9 @@ export const authConfig: NextAuthConfig = {
         token.id          = user.id;
         token.role        = (user as any).role        ?? "member";
         token.permissions = (user as any).permissions ?? [];
+        token.sv          = (user as any).sessionVersion ?? 0;
+        token.theme       = (user as any).theme       ?? null;
+        token.startPage   = (user as any).startPage   ?? null;
       }
       return token;
     },
@@ -52,6 +61,8 @@ export const authConfig: NextAuthConfig = {
       if (token.id)          session.user.id          = token.id          as string;
       if (token.role)        session.user.role        = token.role        as string;
       session.user.permissions = (token.permissions as string[]) ?? [];
+      session.user.theme       = (token.theme     as string | null | undefined) ?? null;
+      session.user.startPage   = (token.startPage as string | null | undefined) ?? null;
       return session;
     },
   },

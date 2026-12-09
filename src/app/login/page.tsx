@@ -38,7 +38,7 @@ function LoginForm() {
       return;
     }
 
-    router.push("/");
+    router.push("/start");
     router.refresh();
   };
 

@@ -15,6 +15,18 @@ model User {
   passwordSalt String
   role         String   @default("member")
   permissions  String[] @default([])
+  /// Bumped on password change and "sign out everywhere"; JWTs with an
+  /// older value are rejected (see src/lib/session-refresh.ts).
+  sessionVersion Int    @default(0)
+  /// Notification kinds the user switched off (see src/lib/notification-prefs.ts).
+  mutedNotifications String[] @default([])
+  /// Opt-in: due reminder already the day before ("due tomorrow").
+  remindDueTomorrow Boolean @default(false)
+  /// "dark" | "light"; null = this browser decides (localStorage). See src/lib/user-prefs.ts.
+  theme        String?
+  /// Page after login / when opening "/" (dashboard | board | backlog | calendar); null = dashboard.
+  startPage    String?
+  passwordResets PasswordReset[]
   createdAt    DateTime @default(now())
 }
 
@@ -136,4 +148,18 @@ model TaskDependency {
 
   @@id([blockerId, blockedId])
   @@index([blockedId])
+}
+
+/// One-time password reset link created by an admin (see src/lib/password-reset.ts).
+/// Only the SHA-256 of the token is stored, so a DB leak does not reveal usable links.
+model PasswordReset {
+  tokenHash String    @id
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdBy String?
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
 }

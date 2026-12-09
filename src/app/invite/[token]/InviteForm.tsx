@@ -46,7 +46,7 @@ export default function InviteForm({ token }: { token: string }) {
       return;
     }
 
-    router.push("/");
+    router.push("/start");
     router.refresh();
   };
 

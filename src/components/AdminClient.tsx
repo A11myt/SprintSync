@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useCallback, useMemo, useEffect } from "react";
+import { signIn } from "next-auth/react";
 
 type Role = "admin" | "member";
 
@@ -35,9 +36,30 @@ interface Props {
 
 // ─── Password Reset Modal ──────────────────────────────────────
 
-function PasswordModal({ user, onClose }: { user: User; onClose: () => void }) {
+function PasswordModal({ user, isSelf, onClose }: { user: User; isSelf: boolean; onClose: () => void }) {
   const [error, setError] = useState("");
   const [done, setDone]   = useState(false);
+  const [link, setLink]   = useState<{ url: string; expiresAt: string } | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const createLink = async () => {
+    setError("");
+    const res = await fetch(`/api/users/${user.id}/reset-link`, { method: "POST" });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) { setError(json.error ?? "Error"); return; }
+    setLink({ url: `${window.location.origin}/reset/${json.token}`, expiresAt: json.expiresAt });
+    setCopied(false);
+  };
+
+  const copyLink = async () => {
+    if (!link) return;
+    try {
+      await navigator.clipboard.writeText(link.url);
+      setCopied(true);
+    } catch {
+      setError("Copy failed – select the link and copy it by hand.");
+    }
+  };
 
   useEffect(() => {
     if (!done) return;
@@ -67,6 +89,12 @@ function PasswordModal({ user, onClose }: { user: User; onClose: () => void }) {
       return;
     }
 
+    // A new password ends all sessions of that user – for your own account,
+    // sign in again right away so you stay on this page.
+    if (isSelf) {
+      const again = await signIn("credentials", { username: user.username, password, redirect: false });
+      if (again?.error) { window.location.href = "/login"; return; }
+    }
     setDone(true);
   };
 
@@ -86,9 +114,37 @@ function PasswordModal({ user, onClose }: { user: User; onClose: () => void }) {
           </button>
         </div>
         {done ? (
-          <div className="py-6 text-center text-xs text-primary">Password updated.</div>
+          <div className="py-6 text-center text-xs text-primary">Password updated{isSelf ? "" : " – the user was signed out everywhere"}.</div>
         ) : (
           <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+            {!isSelf && (
+              <div className="flex flex-col gap-2 pb-3 border-b border-secondary">
+                <p className="text-2xs text-muted m-0">
+                  Send a one-time link so {user.username} sets the password themselves
+                  (valid 24 h, replaces older links; ends their sessions once used).
+                </p>
+                {link ? (
+                  <>
+                    <div className="flex gap-1.5">
+                      <input readOnly value={link.url} onFocus={e => e.currentTarget.select()}
+                             aria-label="Reset link"
+                             className="field-input py-1 text-2xs flex-1 font-mono" />
+                      <button type="button" className="btn-ghost py-1 text-2xs" onClick={copyLink}>
+                        {copied ? "Copied ✓" : "Copy"}
+                      </button>
+                    </div>
+                    <span className="text-2xs text-dim">
+                      Valid until {new Date(link.expiresAt).toLocaleString()}
+                    </span>
+                  </>
+                ) : (
+                  <button type="button" className="btn-ghost self-start" onClick={createLink}>
+                    Create reset link
+                  </button>
+                )}
+                <span className="text-2xs text-dim">… or set a new password directly:</span>
+              </div>
+            )}
             <div className="field">
               <label className="field-label">New Password</label>
               <input type="password" name="password" className="field-input" autoFocus minLength={6} required />
@@ -512,7 +568,7 @@ export default function AdminClient({ initialUsers, initialInvites, currentUserI
       </>}
 
       {pwUser && (
-        <PasswordModal user={pwUser} onClose={() => setPwUser(null)} />
+        <PasswordModal user={pwUser} isSelf={pwUser.id === currentUserId} onClose={() => setPwUser(null)} />
       )}
     </div>
   );
