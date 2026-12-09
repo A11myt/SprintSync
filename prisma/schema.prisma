@@ -22,6 +22,7 @@ model User {
   mutedNotifications String[] @default([])
   /// Opt-in: due reminder already the day before ("due tomorrow").
   remindDueTomorrow Boolean @default(false)
+  passwordResets PasswordReset[]
   createdAt    DateTime @default(now())
 }
 
@@ -143,4 +144,18 @@ model TaskDependency {
 
   @@id([blockerId, blockedId])
   @@index([blockedId])
+}
+
+/// One-time password reset link created by an admin (see src/lib/password-reset.ts).
+/// Only the SHA-256 of the token is stored, so a DB leak does not reveal usable links.
+model PasswordReset {
+  tokenHash String    @id
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdBy String?
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
 }

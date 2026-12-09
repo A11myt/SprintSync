@@ -17,7 +17,9 @@ const PUBLIC_PREFIXES = [
   "/api/setup",       // first user creation (only when no users exist)
   "/api/invites/",    // invite acceptance (token in path)
   "/api/calendar/",   // iCal feed (secret token in path)
+  "/api/reset/",      // password reset link (secret token in path)
   "/invite/",
+  "/reset/",
 ];
 
 // Edge-safe config: no Node.js modules, no DB calls.

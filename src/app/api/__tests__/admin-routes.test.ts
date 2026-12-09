@@ -29,12 +29,15 @@ vi.mock("@/lib/data", () => data);
 
 const model = () => ({
   findMany: vi.fn(), findUnique: vi.fn(), count: vi.fn(), create: vi.fn(),
-  update: vi.fn(), updateMany: vi.fn(), delete: vi.fn(), upsert: vi.fn(),
+  update: vi.fn(), updateMany: vi.fn(), delete: vi.fn(), deleteMany: vi.fn(), upsert: vi.fn(),
 });
 const db = {
   user: model(), invite: model(), epic: model(), sprint: model(), task: model(), taskDependency: model(),
-  // Interactive transactions run against the same mocked models.
-  $transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn(db)),
+  passwordReset: model(),
+  // Interactive transactions run against the same mocked models; array
+  // transactions just await the (already mocked) operations.
+  $transaction: vi.fn(async (arg: unknown) =>
+    typeof arg === "function" ? (arg as (tx: unknown) => unknown)(db) : Promise.all(arg as unknown[])),
 };
 vi.mock("@/lib/db", () => ({ db }));
 
@@ -50,6 +53,9 @@ const syncRoute     = await import("../sync/route");
 const passwordRoute = await import("../account/password/route");
 const sessionsRoute = await import("../account/sessions/route");
 const prefsRoute    = await import("../account/preferences/route");
+const resetLinkRoute = await import("../users/[id]/reset-link/route");
+const resetRoute    = await import("../reset/[token]/route");
+const { hashResetToken } = await import("@/lib/password-reset");
 const { hashPassword, verifyPassword } = await import("@/lib/auth-helpers");
 
 const admin  = { user: { id: "u-ada", name: "ada", role: "admin",  permissions: [] } };
@@ -70,7 +76,7 @@ const prismaError = (code: string) =>
 function allMocks() {
   return [
     ...Object.values(data),
-    ...[db.user, db.invite, db.epic, db.sprint, db.task, db.taskDependency].flatMap(m => Object.values(m)),
+    ...[db.user, db.invite, db.epic, db.sprint, db.task, db.taskDependency, db.passwordReset].flatMap(m => Object.values(m)),
   ];
 }
 
@@ -606,5 +612,71 @@ describe("account: notification preferences", () => {
     db.user.update.mockResolvedValue({ mutedNotifications: [], remindDueTomorrow: true });
     expect((await prefsRoute.PATCH(req("PATCH", { remindDueTomorrow: true }))).status).toBe(200);
     expect(db.user.update.mock.calls[0][0].data).toEqual({ remindDueTomorrow: true });
+  });
+});
+
+describe("password reset links", () => {
+  const token = "ab".repeat(32);
+
+  it("only admins create links", async () => {
+    auth.mockResolvedValue(member);
+    expect((await resetLinkRoute.POST(req("POST"), ctx("u-cy"))).status).toBe(403);
+    auth.mockResolvedValue(null);
+    expect((await resetLinkRoute.POST(req("POST"), ctx("u-cy"))).status).toBe(401);
+    expect(db.passwordReset.create).not.toHaveBeenCalled();
+  });
+
+  it("404 for unknown users", async () => {
+    db.user.findUnique.mockResolvedValue(null);
+    expect((await resetLinkRoute.POST(req("POST"), ctx("u9"))).status).toBe(404);
+    expect(db.passwordReset.create).not.toHaveBeenCalled();
+  });
+
+  it("replaces older unused links and stores only the token hash", async () => {
+    db.user.findUnique.mockResolvedValue({ id: "u-cy" });
+    db.passwordReset.deleteMany.mockResolvedValue({ count: 1 });
+    db.passwordReset.create.mockResolvedValue({});
+    const res = await resetLinkRoute.POST(req("POST"), ctx("u-cy"));
+    expect(res.status).toBe(201);
+    const json = await res.json();
+    expect(json.token).toMatch(/^[0-9a-f]{64}$/);
+    expect(db.passwordReset.deleteMany).toHaveBeenCalledWith({ where: { userId: "u-cy", usedAt: null } });
+    const created = db.passwordReset.create.mock.calls[0][0].data;
+    expect(created).toMatchObject({ userId: "u-cy", createdBy: "ada", tokenHash: hashResetToken(json.token) });
+    expect(JSON.stringify(created)).not.toContain(json.token);
+  });
+
+  it("410 for malformed tokens without touching the DB", async () => {
+    const res = await resetRoute.POST(req("POST", { password: "secret1" }), tokenCtx("nope"));
+    expect(res.status).toBe(410);
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("400 for invalid passwords", async () => {
+    const res = await resetRoute.POST(req("POST", { password: "123" }), tokenCtx(token));
+    expect(res.status).toBe(400);
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("410 when the link is used, expired or unknown", async () => {
+    db.passwordReset.updateMany.mockResolvedValue({ count: 0 });
+    const res = await resetRoute.POST(req("POST", { password: "secret1" }), tokenCtx(token));
+    expect(res.status).toBe(410);
+    expect(db.user.update).not.toHaveBeenCalled();
+  });
+
+  it("consumes the link, sets the password and ends all sessions", async () => {
+    db.passwordReset.updateMany.mockResolvedValue({ count: 1 });
+    db.passwordReset.findUnique.mockResolvedValue({ userId: "u-cy" });
+    db.user.update.mockResolvedValue({ username: "cy" });
+    const res = await resetRoute.POST(req("POST", { password: "secret1" }), tokenCtx(token));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ username: "cy" });
+    const consume = db.passwordReset.updateMany.mock.calls[0][0];
+    expect(consume.where).toMatchObject({ tokenHash: hashResetToken(token), usedAt: null });
+    const { where, data: written } = db.user.update.mock.calls[0][0];
+    expect(where).toEqual({ id: "u-cy" });
+    expect(written.sessionVersion).toEqual({ increment: 1 });
+    expect(verifyPassword("secret1", written.passwordSalt, written.passwordHash)).toBe(true);
   });
 });
