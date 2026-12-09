@@ -18,6 +18,8 @@ model User {
   /// Bumped on password change and "sign out everywhere"; JWTs with an
   /// older value are rejected (see src/lib/session-refresh.ts).
   sessionVersion Int    @default(0)
+  /// Notification kinds the user switched off (see src/lib/notification-prefs.ts).
+  mutedNotifications String[] @default([])
   createdAt    DateTime @default(now())
 }
 

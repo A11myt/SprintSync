@@ -8,7 +8,7 @@ import { db } from "./db";
 import { epicIdBase, nextSprintId, uniqueEpicId } from "./ids";
 import {
   NOTIFICATION_PAGE_SIZE, assignmentNotification, commentNotifications, isNotificationKind, unblockedNotifications,
-  type NotificationKind, dueReminderDrafts,
+  type NotificationKind, type NotificationDraft, dueReminderDrafts,
 } from "./notifications";
 import { creationEvent, diffTask, snapshotFromRow, type TaskEventView } from "./activity";
 import { computeBurndown, sprintDays, type Burndown } from "./burndown";
@@ -20,6 +20,7 @@ import { detachFromDeletedSprint, sprintDeleteBlocker } from "./sprint-delete";
 import { MAX_TAGS, storedBoardSettings } from "./validation";
 import { applyChecklistOp, type ChecklistOp } from "./checklist";
 import { newCalendarToken } from "./ical";
+import { storedMutedKinds, withoutMuted } from "./notification-prefs";
 import {
   addDependencyProblem, dependencyView, planSyncDependencies,
   type AddDependencyProblem, type SyncBlockers, type DependencyEdge, type DependencyTask, type DependencyView,
@@ -287,6 +288,21 @@ export async function getDependencyEdges(): Promise<DependencyEdge[]> {
 }
 
 /**
+ * Saves notification drafts, minus the kinds their recipients switched off
+ * (Account → Notifications). Returns how many were created.
+ */
+async function deliverNotifications(drafts: readonly NotificationDraft[]): Promise<number> {
+  if (drafts.length === 0) return 0;
+  const users = await db.user.findMany({
+    where:  { username: { in: [...new Set(drafts.map(d => d.recipient))] } },
+    select: { username: true, mutedNotifications: true },
+  });
+  const kept = withoutMuted(drafts, new Map(users.map(u => [u.username, storedMutedKinds(u.mutedNotifications)])));
+  if (kept.length > 0) await db.notification.createMany({ data: kept });
+  return kept.length;
+}
+
+/**
  * Called after `task` moved to done: notifies the assignees of tasks for which
  * it was the last open blocker. Errors are logged, not thrown.
  */
@@ -304,7 +320,7 @@ export async function notifyUnblocked(task: Pick<Task, "id" | "title">, actor: s
       rows.map(r => ({ ...r.blocked, blockers: r.blocked.blockedBy.map(b => b.blocker) })),
       actor,
     );
-    if (drafts.length > 0) await db.notification.createMany({ data: drafts });
+    await deliverNotifications(drafts);
   } catch (err) {
     console.error("notifyUnblocked failed", err);
   }
@@ -807,9 +823,7 @@ export async function ensureDueReminders(recipient: string, today: string): Prom
       set.add(n.commentBody);
       existing.set(n.taskId, set);
     }
-    const drafts = dueReminderDrafts(recipient, tasks, existing, today);
-    if (drafts.length > 0) await db.notification.createMany({ data: drafts });
-    return drafts.length;
+    return await deliverNotifications(dueReminderDrafts(recipient, tasks, existing, today));
   } catch (err) {
     console.error("ensureDueReminders failed", err);
     return 0;
@@ -826,7 +840,7 @@ export async function notifyAssignee(task: Task, actor: string | undefined): Pro
   const draft = assignmentNotification(task, actor);
   if (!draft) return;
   try {
-    await db.notification.create({ data: draft });
+    await deliverNotifications([draft]);
   } catch (err) {
     // A failed notification must not fail the task change itself.
     console.error("notifyAssignee failed", err);
@@ -839,8 +853,7 @@ export async function notifyAssignee(task: Task, actor: string | undefined): Pro
  */
 export async function notifyCommentRecipients(task: Task, author: string, body: string): Promise<void> {
   try {
-    const drafts = commentNotifications(task, author, body, await getUsers());
-    if (drafts.length > 0) await db.notification.createMany({ data: drafts });
+    await deliverNotifications(commentNotifications(task, author, body, await getUsers()));
   } catch (err) {
     console.error("notifyCommentRecipients failed", err);
   }

@@ -1,6 +1,9 @@
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
+import { getBoardSettings } from "@/lib/data";
+import { storedMutedKinds } from "@/lib/notification-prefs";
+import { NOTIFICATION_KINDS } from "@/lib/notifications";
 import AppLayout from "@/components/AppLayout";
 import AccountClient from "@/components/AccountClient";
 
@@ -10,11 +13,15 @@ export default async function AccountPage() {
   const session = await auth();
   if (!session) redirect("/login");
 
-  const user = await db.user.findUnique({
-    where:  { id: session.user.id },
-    select: { username: true, role: true, permissions: true, createdAt: true },
-  });
+  const [user, boardSettings] = await Promise.all([
+    db.user.findUnique({
+      where:  { id: session.user.id },
+      select: { username: true, role: true, permissions: true, createdAt: true, mutedNotifications: true },
+    }),
+    getBoardSettings(),
+  ]);
   if (!user) redirect("/login");
+  const muted = storedMutedKinds(user.mutedNotifications);
 
   return (
     <AppLayout>
@@ -23,6 +30,8 @@ export default async function AccountPage() {
         role={user.role}
         permissions={user.permissions}
         createdAt={user.createdAt.toISOString()}
+        initialMuted={NOTIFICATION_KINDS.filter(k => muted.has(k))}
+        dueRemindersEnabled={boardSettings.dueReminders}
       />
     </AppLayout>
   );

@@ -3,12 +3,17 @@
 import { useState } from "react";
 import { signIn, signOut } from "next-auth/react";
 import { PASSWORD_MIN_LENGTH } from "@/lib/credentials";
+import { NOTIFICATION_KINDS, type NotificationKind } from "@/lib/notifications";
+import { NOTIFICATION_KIND_LABELS } from "@/lib/notification-prefs";
 
 interface Props {
   username:    string;
   role:        string;
   permissions: string[];
   createdAt:   string;
+  initialMuted: NotificationKind[];
+  /** Global switch (Admin → Board); when off, nobody gets due reminders. */
+  dueRemindersEnabled: boolean;
 }
 
 // ─── Change password ───────────────────────────────────────────
@@ -95,6 +100,96 @@ function PasswordSection({ username }: { username: string }) {
   );
 }
 
+// ─── Notifications ─────────────────────────────────────────────
+
+function NotificationsSection({ initialMuted, dueRemindersEnabled }: {
+  initialMuted: NotificationKind[];
+  dueRemindersEnabled: boolean;
+}) {
+  const [muted, setMuted]   = useState<NotificationKind[]>(initialMuted);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved]   = useState(false);
+  const [error, setError]   = useState("");
+
+  const toggle = async (kind: NotificationKind) => {
+    const next = muted.includes(kind) ? muted.filter(k => k !== kind) : [...muted, kind];
+    const prev = muted;
+    setMuted(next);
+    setSaving(true);
+    setSaved(false);
+    setError("");
+    try {
+      const res = await fetch("/api/account/preferences", {
+        method:  "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body:    JSON.stringify({ mutedNotifications: next }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error ?? "Error");
+      setMuted(json.mutedNotifications);
+      setSaved(true);
+    } catch (err) {
+      setMuted(prev);
+      setError(err instanceof Error ? err.message : "Error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="mb-8">
+      <div className="flex items-center justify-between mb-3 max-w-md">
+        <span className="label">Notifications</span>
+        {saved && <span className="text-2xs text-success">Saved</span>}
+      </div>
+      <p className="text-2xs text-dim mb-2 max-w-md">
+        Switched-off notifications are not created at all (not just hidden).
+      </p>
+      <div className="flex flex-col gap-2 max-w-md">
+        {NOTIFICATION_KINDS.map(kind => {
+          const on = !muted.includes(kind);
+          const { label, desc } = NOTIFICATION_KIND_LABELS[kind];
+          const globallyOff = kind === "due" && !dueRemindersEnabled;
+          return (
+            <div key={kind}
+                 className="flex items-center justify-between gap-4
+                            bg-surface border border-secondary rounded-sm px-4 py-2.5">
+              <div>
+                <div className="text-xs font-medium text-ink mb-0.5">{label}</div>
+                <div className="text-2xs text-muted">
+                  {desc}
+                  {globallyOff && <span className="text-warning"> Currently off for everyone (Admin → Board).</span>}
+                </div>
+              </div>
+              <button
+                role="switch"
+                aria-checked={on}
+                aria-label={label}
+                disabled={saving}
+                onClick={() => toggle(kind)}
+                className={[
+                  "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full",
+                  "transition-colors duration-150 cursor-pointer border-0",
+                  on ? "bg-primary" : "bg-outline",
+                  saving ? "opacity-50 cursor-not-allowed" : "",
+                ].join(" ")}
+              >
+                <span
+                  className={[
+                    "inline-block h-3.5 w-3.5 rounded-full bg-background shadow transition-transform duration-150",
+                    on ? "translate-x-[18px]" : "translate-x-[3px]",
+                  ].join(" ")}
+                />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      {error && <div className="form-error mt-2">{error}</div>}
+    </section>
+  );
+}
+
 // ─── Sessions ──────────────────────────────────────────────────
 
 function SessionsSection() {
@@ -143,7 +238,9 @@ function SessionsSection() {
 
 // ─── Page ──────────────────────────────────────────────────────
 
-export default function AccountClient({ username, role, permissions, createdAt }: Props) {
+export default function AccountClient({
+  username, role, permissions, createdAt, initialMuted, dueRemindersEnabled,
+}: Props) {
   return (
     <div className="p-4 sm:p-6 max-w-4xl overflow-y-auto">
       <div className="flex items-center justify-between mb-5 pb-4 border-b border-secondary">
@@ -169,6 +266,7 @@ export default function AccountClient({ username, role, permissions, createdAt }
       </section>
 
       <PasswordSection username={username} />
+      <NotificationsSection initialMuted={initialMuted} dueRemindersEnabled={dueRemindersEnabled} />
       <SessionsSection />
     </div>
   );

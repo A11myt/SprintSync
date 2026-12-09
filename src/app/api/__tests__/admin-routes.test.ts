@@ -49,6 +49,7 @@ const settingsRoute = await import("../settings/route");
 const syncRoute     = await import("../sync/route");
 const passwordRoute = await import("../account/password/route");
 const sessionsRoute = await import("../account/sessions/route");
+const prefsRoute    = await import("../account/preferences/route");
 const { hashPassword, verifyPassword } = await import("@/lib/auth-helpers");
 
 const admin  = { user: { id: "u-ada", name: "ada", role: "admin",  permissions: [] } };
@@ -557,5 +558,45 @@ describe("account: sign out everywhere", () => {
     auth.mockResolvedValue(member);
     db.user.update.mockRejectedValue(prismaError("P2025"));
     expect((await sessionsRoute.DELETE()).status).toBe(404);
+  });
+});
+
+describe("account: notification preferences", () => {
+  it("401 without session", async () => {
+    auth.mockResolvedValue(null);
+    expect((await prefsRoute.GET()).status).toBe(401);
+    expect((await prefsRoute.PATCH(req("PATCH", { mutedNotifications: [] }))).status).toBe(401);
+    expect(db.user.update).not.toHaveBeenCalled();
+  });
+
+  it("GET returns the own muted kinds, ignoring stale values", async () => {
+    auth.mockResolvedValue(member);
+    db.user.findUnique.mockResolvedValue({ mutedNotifications: ["due", "gone"] });
+    const res = await prefsRoute.GET();
+    expect(await res.json()).toEqual({ mutedNotifications: ["due"] });
+    expect(db.user.findUnique.mock.calls[0][0].where).toEqual({ id: "u-bob" });
+  });
+
+  it.each([
+    [{ mutedNotifications: ["spam"] }, "Unknown notification kinds: spam"],
+    [{ mutedNotifications: "due" },    "mutedNotifications must be an array"],
+    [{},                               "Nothing to update"],
+    [[],                               "Invalid JSON body"],
+  ])("PATCH %j → 400 %s", async (body, error) => {
+    auth.mockResolvedValue(member);
+    const res = await prefsRoute.PATCH(req("PATCH", body));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe(error);
+    expect(db.user.update).not.toHaveBeenCalled();
+  });
+
+  it("PATCH writes the normalized list for the signed-in user", async () => {
+    auth.mockResolvedValue(member);
+    db.user.update.mockResolvedValue({ mutedNotifications: ["comment", "due"] });
+    const res = await prefsRoute.PATCH(req("PATCH", { mutedNotifications: ["due", "comment"] }));
+    expect(res.status).toBe(200);
+    expect(db.user.update.mock.calls[0][0]).toMatchObject({
+      where: { id: "u-bob" }, data: { mutedNotifications: ["comment", "due"] },
+    });
   });
 });
