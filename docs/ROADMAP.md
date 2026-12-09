@@ -1,6 +1,6 @@
 # Roadmap (Vorschlag)
 
-Stand: 2026-12-07. Priorität: **P1** = bald, **P2** = mittelfristig, **P3** = Idee.
+Stand: 2026-12-09. Priorität: **P1** = bald, **P2** = mittelfristig, **P3** = Idee.
 
 ## Qualität & Sicherheit
 
@@ -33,6 +33,7 @@ Stand: 2026-12-07. Priorität: **P1** = bald, **P2** = mittelfristig, **P3** = I
 
 ## Erledigt
 
+- 2026-12-09: Konto-Seite `/account`: eigenes Passwort ändern (aktuelles Passwort nötig, 5 Fehlversuche/15 min), „Sign out everywhere“; Passwortwechsel (auch durch Admin) beendet alle Sitzungen (`User.sessionVersion` im JWT, Migration)
 - 2026-12-08: Fälligkeiten & Kalender: farbige Due-Badges und Due-Filter (Board/Backlog, Dashboard rechnet lokal statt UTC), Kalender `/calendar` mit Sprint-Bändern und Drag & Drop für Fälligkeiten, Erinnerungen „due today“/„overdue“ (Notification-Art `due`, ohne Cron, abschaltbar), persönlicher iCal-Feed mit Token
 
 - 2026-12-07: Task-Struktur: Checklisten im Beschreibungstext (abhaken/hinzufügen/umbenennen/entfernen, `☑ 2/5`), Abhängigkeiten „blocked by“ (Modell `TaskDependency`, keine Zyklen, `⛔ blocked`, Rückfrage beim Start, Benachrichtigung „unblocked“), `blockedBy` im Obsidian-Sync (beide Richtungen, fehlendes Feld = unverändert)

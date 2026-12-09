@@ -48,6 +48,7 @@ const setupRoute    = await import("../setup/route");
 const settingsRoute = await import("../settings/route");
 const syncRoute     = await import("../sync/route");
 const passwordRoute = await import("../account/password/route");
+const sessionsRoute = await import("../account/sessions/route");
 const { hashPassword, verifyPassword } = await import("@/lib/auth-helpers");
 
 const admin  = { user: { id: "u-ada", name: "ada", role: "admin",  permissions: [] } };
@@ -198,6 +199,17 @@ describe("users", () => {
     db.user.update.mockResolvedValue({ id: "u-cy", role: "member" });
     expect((await userRoute.PATCH(req("PATCH", { role: "member" }), ctx("u-cy"))).status).toBe(200);
     expect(db.user.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "u-cy" }, data: { role: "member" } }));
+  });
+
+  it("PATCH password ends all sessions of that user, role change does not", async () => {
+    db.user.update.mockResolvedValue({ id: "u-bob" });
+    expect((await userRoute.PATCH(req("PATCH", { password: "secret1" }), ctx("u-bob"))).status).toBe(200);
+    expect(db.user.update.mock.calls[0][0].data.sessionVersion).toEqual({ increment: 1 });
+
+    db.user.findUnique.mockResolvedValue({ role: "member" });
+    db.user.count.mockResolvedValue(1);
+    await userRoute.PATCH(req("PATCH", { role: "admin" }), ctx("u-bob"));
+    expect(db.user.update.mock.calls[1][0].data).not.toHaveProperty("sessionVersion");
   });
 
   it("DELETE: not yourself, missing → 404, concurrent change → 409", async () => {
@@ -501,6 +513,7 @@ describe("account: change own password", () => {
     expect(db.user.findUnique.mock.calls[0][0].where).toEqual({ id: "u-bob" });
     const { where, data: written } = db.user.update.mock.calls[0][0];
     expect(where).toEqual({ id: "u-bob" });
+    expect(written.sessionVersion).toEqual({ increment: 1 });
     expect(verifyPassword("new-secret", written.passwordSalt, written.passwordHash)).toBe(true);
   });
 
@@ -521,5 +534,28 @@ describe("account: change own password", () => {
     db.user.findUnique.mockResolvedValue(null);
     const res = await passwordRoute.POST(req("POST", { current: "old-secret", next: "new-secret" }));
     expect(res.status).toBe(404);
+  });
+});
+
+describe("account: sign out everywhere", () => {
+  it("401 without session", async () => {
+    auth.mockResolvedValue(null);
+    expect((await sessionsRoute.DELETE()).status).toBe(401);
+    expect(db.user.update).not.toHaveBeenCalled();
+  });
+
+  it("bumps the session version of the signed-in user only", async () => {
+    auth.mockResolvedValue(member);
+    db.user.update.mockResolvedValue({});
+    expect((await sessionsRoute.DELETE()).status).toBe(200);
+    expect(db.user.update).toHaveBeenCalledWith({
+      where: { id: "u-bob" }, data: { sessionVersion: { increment: 1 } },
+    });
+  });
+
+  it("404 when the user is gone", async () => {
+    auth.mockResolvedValue(member);
+    db.user.update.mockRejectedValue(prismaError("P2025"));
+    expect((await sessionsRoute.DELETE()).status).toBe(404);
   });
 });

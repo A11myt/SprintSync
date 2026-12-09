@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { signIn, signOut } from "next-auth/react";
 import { PASSWORD_MIN_LENGTH } from "@/lib/credentials";
 
 interface Props {
@@ -12,7 +13,7 @@ interface Props {
 
 // ─── Change password ───────────────────────────────────────────
 
-function PasswordSection() {
+function PasswordSection({ username }: { username: string }) {
   const [error, setError]   = useState("");
   const [done, setDone]     = useState(false);
   const [saving, setSaving] = useState(false);
@@ -43,6 +44,10 @@ function PasswordSection() {
         return;
       }
       form.reset();
+      // The change ended every session, this one included – sign in again
+      // with the new password so the user stays where they are.
+      const again = await signIn("credentials", { username, password: next, redirect: false });
+      if (again?.error) { window.location.href = "/login"; return; }
       setDone(true);
     } catch {
       setError("Network error");
@@ -57,6 +62,9 @@ function PasswordSection() {
         <span className="label">Password</span>
         {done && <span className="text-2xs text-success">Password changed</span>}
       </div>
+      <p className="text-2xs text-dim mb-2 max-w-md">
+        Changing the password signs you out on all other devices.
+      </p>
       <form
         onSubmit={handleSubmit}
         className="flex flex-col gap-3 bg-surface border border-secondary rounded-sm px-4 py-4 max-w-md"
@@ -83,6 +91,52 @@ function PasswordSection() {
           </button>
         </div>
       </form>
+    </section>
+  );
+}
+
+// ─── Sessions ──────────────────────────────────────────────────
+
+function SessionsSection() {
+  const [error, setError] = useState("");
+  const [busy, setBusy]   = useState(false);
+
+  const signOutEverywhere = async () => {
+    if (!confirm("Sign out on all devices, including this one?")) return;
+    setError("");
+    setBusy(true);
+    try {
+      const res = await fetch("/api/account/sessions", { method: "DELETE" });
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        setError(json.error ?? "Error");
+        return;
+      }
+      await signOut({ callbackUrl: "/login" });
+    } catch {
+      setError("Network error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="mb-8">
+      <div className="mb-3"><span className="label">Sessions</span></div>
+      <div className="flex items-center justify-between gap-4 max-w-md
+                      bg-surface border border-secondary rounded-sm px-4 py-3">
+        <div>
+          <div className="text-xs font-medium text-ink mb-0.5">Sign out everywhere</div>
+          <div className="text-2xs text-muted">
+            Ends all sessions on every device, e.g. after using a shared computer.
+            Calendar feed links stay valid (manage them under Calendar → Subscribe).
+          </div>
+          {error && <div className="form-error mt-1">{error}</div>}
+        </div>
+        <button onClick={signOutEverywhere} disabled={busy} className="btn-ghost shrink-0">
+          {busy ? "…" : "Sign out all"}
+        </button>
+      </div>
     </section>
   );
 }
@@ -114,7 +168,8 @@ export default function AccountClient({ username, role, permissions, createdAt }
         </p>
       </section>
 
-      <PasswordSection />
+      <PasswordSection username={username} />
+      <SessionsSection />
     </div>
   );
 }

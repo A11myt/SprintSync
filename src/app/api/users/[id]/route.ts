@@ -1,5 +1,6 @@
 /**
- * PATCH  /api/users/[id] → Update role or password (admin only)
+ * PATCH  /api/users/[id] → Update role or password (admin only); a new
+ *                           password also ends all sessions of that user
  * DELETE /api/users/[id] → Delete user (admin only, cannot delete self)
  *
  * The last remaining admin can neither be demoted nor deleted, otherwise
@@ -56,7 +57,10 @@ export async function PATCH(
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
 
-  const data: { role?: Role; passwordHash?: string; passwordSalt?: string; permissions?: string[] } = {};
+  const data: {
+    role?: Role; passwordHash?: string; passwordSalt?: string; permissions?: string[];
+    sessionVersion?: { increment: number };
+  } = {};
 
   if (body.role !== undefined) {
     if (body.role !== "admin" && body.role !== "member") {
@@ -83,6 +87,7 @@ export async function PATCH(
     const { salt, hash } = hashPassword(p.value);
     data.passwordHash = hash;
     data.passwordSalt = salt;
+    data.sessionVersion = { increment: 1 };
   }
 
   if (Object.keys(data).length === 0) {

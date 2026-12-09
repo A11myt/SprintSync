@@ -27,6 +27,7 @@ Schlankes, selbst gehostetes Sprint-Board für kleine Teams – mit Zwei-Wege-Sy
   - **@Mentions**: `@username` benachrichtigt die erwähnte Person (nur existierende Usernamen, auch mit Leerzeichen; längster Treffer gewinnt, E-Mail-Adressen zählen nicht). Im Task-Dialog schlägt `@` passende Namen vor (↑/↓, Enter/Tab, Esc); Erwähnungen werden hervorgehoben. Logik in `src/lib/mentions.ts`.
 - **Benachrichtigung bei Zuweisung** einer Aufgabe (außer bei Selbstzuweisung)
 - **Command Palette** (`Ctrl/Cmd + K`)
+- **Konto** (`/account`, Link „Account · @name“ in der Seitenleiste): Profil ansehen, **eigenes Passwort ändern** (`POST /api/account/password` mit `{ current, next }`; falsches aktuelles Passwort → 403, nach 5 Fehlversuchen in 15 min → 429) und **überall abmelden** (`DELETE /api/account/sessions`). Ein neues Passwort (selbst oder durch einen Admin gesetzt) beendet alle Sitzungen dieses Users; bei der eigenen Änderung meldet die Seite dich sofort mit dem neuen Passwort wieder an. Technisch: Spalte `User.sessionVersion`, JWTs mit älterer Version werden bei der nächsten Session-Prüfung verworfen (`src/lib/session-refresh.ts`). iCal-Links bleiben davon unberührt.
 - **Benutzerverwaltung**: erster User wird Admin (`/setup`, auch bei parallelen Anfragen genau einer), weitere per Einladungslink; Rollen `admin`/`member`, Zusatzrecht `canDelete`; Rechteänderungen und Löschungen wirken sofort (Rolle wird bei jeder Session-Prüfung aus der DB gelesen)
 - **Obsidian-Sync** über `GET/POST /api/sync` (API-Key)
 

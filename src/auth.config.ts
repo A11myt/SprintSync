@@ -45,6 +45,7 @@ export const authConfig: NextAuthConfig = {
         token.id          = user.id;
         token.role        = (user as any).role        ?? "member";
         token.permissions = (user as any).permissions ?? [];
+        token.sv          = (user as any).sessionVersion ?? 0;
       }
       return token;
     },

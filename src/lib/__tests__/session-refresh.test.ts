@@ -43,4 +43,26 @@ describe("applyUserState", () => {
     perms.push("x");
     expect(next?.permissions).toEqual(["delete"]);
   });
+
+  describe("session version", () => {
+    const user = { id: "u1", username: "alice", role: "admin", permissions: ["delete"] };
+
+    it("treats tokens without sv as version 0", () => {
+      expect(applyUserState(baseToken, { ...user, sessionVersion: 0 })).not.toBeNull();
+      expect(applyUserState(baseToken, { ...user, sessionVersion: 1 })).toBeNull();
+    });
+
+    it("keeps tokens of the current version and drops older ones", () => {
+      expect(applyUserState({ ...baseToken, sv: 3 }, { ...user, sessionVersion: 3 })).not.toBeNull();
+      expect(applyUserState({ ...baseToken, sv: 2 }, { ...user, sessionVersion: 3 })).toBeNull();
+    });
+
+    it("rejects malformed sv values once the version was bumped", () => {
+      expect(applyUserState({ ...baseToken, sv: "3" }, { ...user, sessionVersion: 3 })).toBeNull();
+    });
+
+    it("skips the check when the version was not loaded", () => {
+      expect(applyUserState({ ...baseToken, sv: 9 }, user)).not.toBeNull();
+    });
+  });
 });

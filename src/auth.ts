@@ -29,9 +29,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       try {
         const user = await db.user.findUnique({
           where:  { id: token.id },
-          select: { id: true, username: true, role: true, permissions: true },
+          select: { id: true, username: true, role: true, permissions: true, sessionVersion: true },
         });
-        // null → user deleted → NextAuth clears the session cookie
+        // null → user deleted or session version bumped (password changed,
+        // "sign out everywhere") → NextAuth clears the session cookie
         return applyUserState(token, user);
       } catch (err) {
         // DB unreachable: keep the existing claims rather than logging
@@ -61,7 +62,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         }
         loginLimiter.reset(username);
 
-        return { id: user.id, name: user.username, role: user.role, permissions: user.permissions };
+        return {
+          id: user.id, name: user.username, role: user.role, permissions: user.permissions,
+          sessionVersion: user.sessionVersion,
+        };
       },
     }),
   ],

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useCallback, useMemo, useEffect } from "react";
+import { signIn } from "next-auth/react";
 
 type Role = "admin" | "member";
 
@@ -35,7 +36,7 @@ interface Props {
 
 // ─── Password Reset Modal ──────────────────────────────────────
 
-function PasswordModal({ user, onClose }: { user: User; onClose: () => void }) {
+function PasswordModal({ user, isSelf, onClose }: { user: User; isSelf: boolean; onClose: () => void }) {
   const [error, setError] = useState("");
   const [done, setDone]   = useState(false);
 
@@ -67,6 +68,12 @@ function PasswordModal({ user, onClose }: { user: User; onClose: () => void }) {
       return;
     }
 
+    // A new password ends all sessions of that user – for your own account,
+    // sign in again right away so you stay on this page.
+    if (isSelf) {
+      const again = await signIn("credentials", { username: user.username, password, redirect: false });
+      if (again?.error) { window.location.href = "/login"; return; }
+    }
     setDone(true);
   };
 
@@ -86,7 +93,7 @@ function PasswordModal({ user, onClose }: { user: User; onClose: () => void }) {
           </button>
         </div>
         {done ? (
-          <div className="py-6 text-center text-xs text-primary">Password updated.</div>
+          <div className="py-6 text-center text-xs text-primary">Password updated{isSelf ? "" : " – the user was signed out everywhere"}.</div>
         ) : (
           <form onSubmit={handleSubmit} className="flex flex-col gap-3">
             <div className="field">
@@ -512,7 +519,7 @@ export default function AdminClient({ initialUsers, initialInvites, currentUserI
       </>}
 
       {pwUser && (
-        <PasswordModal user={pwUser} onClose={() => setPwUser(null)} />
+        <PasswordModal user={pwUser} isSelf={pwUser.id === currentUserId} onClose={() => setPwUser(null)} />
       )}
     </div>
   );

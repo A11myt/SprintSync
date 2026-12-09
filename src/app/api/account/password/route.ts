@@ -2,6 +2,10 @@
  * POST /api/account/password → change the signed-in user's own password.
  * Body: `{ current, next }`. The current password must be correct
  * (403 otherwise); after 5 wrong attempts within 15 minutes → 429.
+ *
+ * Bumps the session version, so every existing session of this user –
+ * including the current one – ends; the client signs in again with the new
+ * password right away (AccountClient).
  */
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
@@ -43,7 +47,9 @@ export async function POST(req: NextRequest) {
     limiter.reset(id);
 
     const { salt, hash } = hashPassword(check.value.next);
-    await db.user.update({ where: { id }, data: { passwordHash: hash, passwordSalt: salt } });
+    await db.user.update({ where: { id }, data: {
+      passwordHash: hash, passwordSalt: salt, sessionVersion: { increment: 1 },
+    } });
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error("Password change error:", err);
