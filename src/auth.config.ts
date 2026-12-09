@@ -6,6 +6,10 @@ declare module "next-auth" {
       id:          string;
       role:        string;
       permissions: string[];
+      /** "dark" | "light" | null (see src/lib/user-prefs.ts) */
+      theme?:      string | null;
+      /** start page key | null (see src/lib/user-prefs.ts) */
+      startPage?:  string | null;
     } & import("next-auth").DefaultSession["user"];
   }
 }
@@ -48,6 +52,8 @@ export const authConfig: NextAuthConfig = {
         token.role        = (user as any).role        ?? "member";
         token.permissions = (user as any).permissions ?? [];
         token.sv          = (user as any).sessionVersion ?? 0;
+        token.theme       = (user as any).theme       ?? null;
+        token.startPage   = (user as any).startPage   ?? null;
       }
       return token;
     },
@@ -55,6 +61,8 @@ export const authConfig: NextAuthConfig = {
       if (token.id)          session.user.id          = token.id          as string;
       if (token.role)        session.user.role        = token.role        as string;
       session.user.permissions = (token.permissions as string[]) ?? [];
+      session.user.theme       = (token.theme     as string | null | undefined) ?? null;
+      session.user.startPage   = (token.startPage as string | null | undefined) ?? null;
       return session;
     },
   },

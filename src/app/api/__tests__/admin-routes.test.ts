@@ -579,7 +579,9 @@ describe("account: notification preferences", () => {
     auth.mockResolvedValue(member);
     db.user.findUnique.mockResolvedValue({ mutedNotifications: ["due", "gone"], remindDueTomorrow: true });
     const res = await prefsRoute.GET();
-    expect(await res.json()).toEqual({ mutedNotifications: ["due"], remindDueTomorrow: true });
+    expect(await res.json()).toEqual({
+      mutedNotifications: ["due"], remindDueTomorrow: true, theme: null, startPage: null,
+    });
     expect(db.user.findUnique.mock.calls[0][0].where).toEqual({ id: "u-bob" });
   });
 
@@ -587,6 +589,8 @@ describe("account: notification preferences", () => {
     [{ mutedNotifications: ["spam"] }, "Unknown notification kinds: spam"],
     [{ mutedNotifications: "due" },    "mutedNotifications must be an array"],
     [{ remindDueTomorrow: "yes" },     "remindDueTomorrow must be a boolean"],
+    [{ theme: "sepia" },               "theme must be one of dark, light or null"],
+    [{ startPage: "/admin" },          "startPage must be one of dashboard, board, backlog, calendar or null"],
     [{},                               "Nothing to update"],
     [[],                               "Invalid JSON body"],
   ])("PATCH %j → 400 %s", async (body, error) => {
@@ -612,6 +616,20 @@ describe("account: notification preferences", () => {
     db.user.update.mockResolvedValue({ mutedNotifications: [], remindDueTomorrow: true });
     expect((await prefsRoute.PATCH(req("PATCH", { remindDueTomorrow: true }))).status).toBe(200);
     expect(db.user.update.mock.calls[0][0].data).toEqual({ remindDueTomorrow: true });
+  });
+
+  it("PATCH theme/startPage: values set, null resets, other fields untouched", async () => {
+    auth.mockResolvedValue(member);
+    db.user.update.mockResolvedValue({
+      mutedNotifications: [], remindDueTomorrow: false, theme: "light", startPage: null,
+    });
+    const res = await prefsRoute.PATCH(req("PATCH", { theme: "light", startPage: null }));
+    expect(res.status).toBe(200);
+    expect(db.user.update.mock.calls[0][0]).toMatchObject({
+      where: { id: "u-bob" }, data: { theme: "light", startPage: null },
+    });
+    expect(db.user.update.mock.calls[0][0].data).not.toHaveProperty("mutedNotifications");
+    expect(await res.json()).toMatchObject({ theme: "light", startPage: null });
   });
 });
 

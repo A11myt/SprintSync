@@ -12,6 +12,11 @@ ALTER TABLE "User" ADD COLUMN "mutedNotifications" TEXT[] DEFAULT ARRAY[]::TEXT[
 -- Opt-in: due-date reminder already the day before ("due tomorrow").
 ALTER TABLE "User" ADD COLUMN "remindDueTomorrow" BOOLEAN NOT NULL DEFAULT false;
 
+-- Personal UI preferences (see src/lib/user-prefs.ts); NULL = previous
+-- behaviour (theme from the browser's localStorage, dashboard as start page).
+ALTER TABLE "User" ADD COLUMN "theme" TEXT;
+ALTER TABLE "User" ADD COLUMN "startPage" TEXT;
+
 -- One-time password reset links (admin → user); only the token hash is stored.
 CREATE TABLE "PasswordReset" (
     "tokenHash" TEXT NOT NULL,

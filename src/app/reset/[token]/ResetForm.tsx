@@ -29,7 +29,7 @@ export default function ResetForm({ token }: { token: string }) {
       if (!res.ok) { setError(json.error ?? "Something went wrong."); return; }
 
       const result = await signIn("credentials", { username: json.username, password, redirect: false });
-      router.push(result?.error ? "/login" : "/");
+      router.push(result?.error ? "/login" : "/start");
       router.refresh();
     } catch {
       setError("Network error");

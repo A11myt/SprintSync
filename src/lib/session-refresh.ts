@@ -9,6 +9,9 @@ export interface SessionUserState {
   permissions: string[];
   /** Missing = not checked (callers that don't load it). */
   sessionVersion?: number;
+  /** Personal preferences (see user-prefs.ts); missing = not loaded, claims stay as they are. */
+  theme?:     string | null;
+  startPage?: string | null;
 }
 
 /** Minimal shape of the JWT claims we manage. Other claims are passed through. */
@@ -19,6 +22,8 @@ export interface SessionTokenClaims {
   permissions?: unknown;
   /** Session version the token was issued for; absent on old tokens = 0. */
   sv?:          unknown;
+  theme?:       unknown;
+  startPage?:   unknown;
   [key: string]: unknown;
 }
 
@@ -31,6 +36,8 @@ export interface SessionTokenClaims {
  *   "sign out everywhere") → `null` as well. Tokens without `sv` count as 0.
  * - Otherwise role, permissions and name are overwritten with the DB values,
  *   so a demoted admin loses admin rights immediately instead of at token expiry.
+ *   Theme and start page are copied too (when loaded), so a change on one
+ *   device shows up on the next request on every other device.
  */
 export function applyUserState<T extends SessionTokenClaims>(
   token: T,
@@ -44,6 +51,8 @@ export function applyUserState<T extends SessionTokenClaims>(
     name:        user.username,
     role:        user.role,
     permissions: [...user.permissions],
+    ...(user.theme     !== undefined && { theme:     user.theme }),
+    ...(user.startPage !== undefined && { startPage: user.startPage }),
   };
 }
 

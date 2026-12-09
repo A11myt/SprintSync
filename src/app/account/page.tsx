@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { getBoardSettings } from "@/lib/data";
 import { storedMutedKinds } from "@/lib/notification-prefs";
 import { NOTIFICATION_KINDS } from "@/lib/notifications";
+import { storedStartPage, storedTheme } from "@/lib/user-prefs";
 import AppLayout from "@/components/AppLayout";
 import AccountClient from "@/components/AccountClient";
 
@@ -17,7 +18,8 @@ export default async function AccountPage() {
     db.user.findUnique({
       where:  { id: session.user.id },
       select: { username: true, role: true, permissions: true, createdAt: true,
-                mutedNotifications: true, remindDueTomorrow: true },
+                mutedNotifications: true, remindDueTomorrow: true,
+                theme: true, startPage: true },
     }),
     getBoardSettings(),
   ]);
@@ -34,6 +36,8 @@ export default async function AccountPage() {
         initialMuted={NOTIFICATION_KINDS.filter(k => muted.has(k))}
         initialDueTomorrow={user.remindDueTomorrow}
         dueRemindersEnabled={boardSettings.dueReminders}
+        initialTheme={storedTheme(user.theme)}
+        initialStartPage={storedStartPage(user.startPage)}
       />
     </AppLayout>
   );

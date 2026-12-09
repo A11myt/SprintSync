@@ -22,6 +22,10 @@ model User {
   mutedNotifications String[] @default([])
   /// Opt-in: due reminder already the day before ("due tomorrow").
   remindDueTomorrow Boolean @default(false)
+  /// "dark" | "light"; null = this browser decides (localStorage). See src/lib/user-prefs.ts.
+  theme        String?
+  /// Page after login / when opening "/" (dashboard | board | backlog | calendar); null = dashboard.
+  startPage    String?
   passwordResets PasswordReset[]
   createdAt    DateTime @default(now())
 }

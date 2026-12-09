@@ -66,3 +66,21 @@ describe("applyUserState", () => {
     });
   });
 });
+
+describe("applyUserState: personal preferences", () => {
+  const token = { id: "u1", name: "alice", role: "member", permissions: [], theme: "dark", startPage: null };
+  const user  = { id: "u1", username: "alice", role: "member", permissions: [] };
+
+  it("copies theme and start page from the DB when loaded", () => {
+    const next = applyUserState(token, { ...user, theme: "light", startPage: "board" });
+    expect(next).toMatchObject({ theme: "light", startPage: "board" });
+  });
+
+  it("clears them when reset to null", () => {
+    expect(applyUserState(token, { ...user, theme: null, startPage: null })).toMatchObject({ theme: null });
+  });
+
+  it("leaves the claims alone when the caller did not load them", () => {
+    expect(applyUserState(token, user)).toMatchObject({ theme: "dark", startPage: null });
+  });
+});

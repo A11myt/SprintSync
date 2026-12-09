@@ -29,7 +29,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       try {
         const user = await db.user.findUnique({
           where:  { id: token.id },
-          select: { id: true, username: true, role: true, permissions: true, sessionVersion: true },
+          select: { id: true, username: true, role: true, permissions: true, sessionVersion: true,
+                    theme: true, startPage: true },
         });
         // null → user deleted or session version bumped (password changed,
         // "sign out everywhere") → NextAuth clears the session cookie
@@ -64,7 +65,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
 
         return {
           id: user.id, name: user.username, role: user.role, permissions: user.permissions,
-          sessionVersion: user.sessionVersion,
+          sessionVersion: user.sessionVersion, theme: user.theme, startPage: user.startPage,
         };
       },
     }),

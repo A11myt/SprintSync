@@ -57,7 +57,7 @@ export default function SetupForm() {
       return;
     }
 
-    router.push("/");
+    router.push("/start");
     router.refresh();
   };
 

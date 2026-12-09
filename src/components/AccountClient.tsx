@@ -1,11 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { signIn, signOut } from "next-auth/react";
+import { signIn, signOut, useSession } from "next-auth/react";
 import { PASSWORD_MIN_LENGTH } from "@/lib/credentials";
 import { NOTIFICATION_KINDS, type NotificationKind } from "@/lib/notifications";
 import { NOTIFICATION_KIND_LABELS } from "@/lib/notification-prefs";
 import { CalendarSubscribePanel } from "@/components/CalendarSubscribe";
+import {
+  START_PAGE_KEYS, START_PAGE_LABELS, type StartPage, type Theme,
+} from "@/lib/user-prefs";
 
 interface Props {
   username:    string;
@@ -16,6 +19,8 @@ interface Props {
   initialDueTomorrow: boolean;
   /** Global switch (Admin → Board); when off, nobody gets due reminders. */
   dueRemindersEnabled: boolean;
+  initialTheme:     Theme | null;
+  initialStartPage: StartPage | null;
 }
 
 // ─── Change password ───────────────────────────────────────────
@@ -209,6 +214,100 @@ function NotificationsSection({ initial, dueRemindersEnabled }: {
   );
 }
 
+// ─── Appearance & start page ───────────────────────────────────
+
+type Appearance = { theme: Theme | null; startPage: StartPage | null };
+
+function applyTheme(theme: Theme | null) {
+  if (!theme) return;   // "this device decides": keep whatever is active here
+  localStorage.setItem("theme", theme);
+  document.documentElement.classList.toggle("light", theme === "light");
+  window.dispatchEvent(new CustomEvent("vaultboard:theme", { detail: theme }));
+}
+
+function AppearanceSection({ initial }: { initial: Appearance }) {
+  const { update: refreshSession } = useSession();
+  const [prefs, setPrefs]   = useState<Appearance>(initial);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved]   = useState(false);
+  const [error, setError]   = useState("");
+
+  const save = async (patch: Partial<Appearance>) => {
+    const prev = prefs;
+    setPrefs({ ...prefs, ...patch });
+    setSaving(true);
+    setSaved(false);
+    setError("");
+    try {
+      const res = await fetch("/api/account/preferences", {
+        method:  "PATCH",
+        headers: { "Content-Type": "application/json" },
+        // null must be sent explicitly ("reset to default"), see CLAUDE.md
+        body:    JSON.stringify(patch),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error ?? "Error");
+      setPrefs({ theme: json.theme ?? null, startPage: json.startPage ?? null });
+      if ("theme" in patch) applyTheme(json.theme ?? null);
+      setSaved(true);
+      // Re-reads the claims from the DB, so the sidebar toggle knows about it
+      refreshSession().catch(() => {});
+    } catch (err) {
+      setPrefs(prev);
+      setError(err instanceof Error ? err.message : "Error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="mb-8">
+      <div className="flex items-center justify-between mb-3 max-w-md">
+        <span className="label">Appearance</span>
+        {saved && <span className="text-2xs text-success">Saved</span>}
+      </div>
+      <p className="text-2xs text-dim mb-2 max-w-md">
+        Saved on your account, so phone and computer look the same. With a fixed
+        theme the sidebar toggle changes it for all devices; “Per device” keeps it local.
+      </p>
+      <div className="flex flex-col gap-3 bg-surface border border-secondary rounded-sm px-4 py-4 max-w-md">
+        <div className="field">
+          <label className="field-label" htmlFor="pref-theme">Theme</label>
+          <select
+            id="pref-theme"
+            className="field-input"
+            value={prefs.theme ?? ""}
+            disabled={saving}
+            onChange={e => save({ theme: (e.target.value || null) as Theme | null })}
+          >
+            <option value="">Per device</option>
+            <option value="dark">Dark</option>
+            <option value="light">Light</option>
+          </select>
+        </div>
+        <div className="field">
+          <label className="field-label" htmlFor="pref-start">Start page</label>
+          <select
+            id="pref-start"
+            className="field-input"
+            value={prefs.startPage ?? "dashboard"}
+            disabled={saving}
+            onChange={e => save({ startPage: e.target.value === "dashboard" ? null : e.target.value as StartPage })}
+          >
+            {START_PAGE_KEYS.map(k => (
+              <option key={k} value={k}>{START_PAGE_LABELS[k]}</option>
+            ))}
+          </select>
+          <p className="text-2xs text-dim mt-1">
+            Shown after login and when you open the app. The Dashboard stays in the sidebar.
+          </p>
+        </div>
+        {error && <div className="form-error">{error}</div>}
+      </div>
+    </section>
+  );
+}
+
 // ─── Calendar feed ─────────────────────────────────────────────
 
 function CalendarSection() {
@@ -272,6 +371,7 @@ function SessionsSection() {
 
 export default function AccountClient({
   username, role, permissions, createdAt, initialMuted, initialDueTomorrow, dueRemindersEnabled,
+  initialTheme, initialStartPage,
 }: Props) {
   return (
     <div className="p-4 sm:p-6 max-w-4xl overflow-y-auto">
@@ -297,6 +397,7 @@ export default function AccountClient({
         </p>
       </section>
 
+      <AppearanceSection initial={{ theme: initialTheme, startPage: initialStartPage }} />
       <PasswordSection username={username} />
       <NotificationsSection
         initial={{ mutedNotifications: initialMuted, remindDueTomorrow: initialDueTomorrow }}
